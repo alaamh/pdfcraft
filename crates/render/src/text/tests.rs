@@ -1282,7 +1282,7 @@ fn a_match_ending_on_a_separator_stops_before_the_next_glyph() {
         let mut space_before = vec![false; 10];
         space_before[5] = !line_break;
         let line_of = (0..10).map(|i| u32::from(line_break && i >= 5)).collect();
-        let page = PageText { glyphs: glyphs.clone(), line_of, space_before, truncated: false };
+        let page = PageText { glyphs: glyphs.clone(), line_of, space_before, drawn: Vec::new(), truncated: false };
         let plain = if line_break { "quick\nbrown" } else { "quick brown" };
         assert_eq!(page.plain_text(), plain);
         assert_eq!(page.find("quick "), vec![0..5]);
@@ -1307,7 +1307,7 @@ fn phrase_search_ignores_repeated_spaces() {
     v.push(g(" ", 52.0, 10.0, 58.0));
     word(&mut v, "brown", 58.0, 10.0, 6.0);
     let n = v.len();
-    let t = PageText { glyphs: v, line_of: vec![0; n], space_before: vec![false; n], truncated: false };
+    let t = PageText { glyphs: v, line_of: vec![0; n], space_before: vec![false; n], drawn: Vec::new(), truncated: false };
     assert_eq!(t.plain_text(), "quick  brown");
     assert_eq!(t.find("quick brown"), vec![0..12]);
     assert_eq!(t.find("quick  brown"), vec![0..12], "the query's own run of spaces is collapsed too");
@@ -2422,6 +2422,7 @@ fn words_and_lines_around_a_glyph() {
         })),
         line_of: vec![0, 0, 0, 0, 0, 1, 1, 1],
         space_before: vec![false, false, false, false, false, false, true, false],
+        drawn: Vec::new(),
         truncated: false,
     };
     assert_eq!(t.word_at(1), Some((0, 1)));
@@ -3343,6 +3344,38 @@ fn a_ruled_right_to_left_table_reads_its_number_rows_right_to_left_too() {
     assert_eq!(t.rows_text(&rules), "Name\tQty\nשם\tכמות\nPear\t7");
 }
 
+/// A ruled table runs the way its cells were drawn (UPS-21): an Arabic document's left-to-right
+/// table, drawn first cell first from the left as Word draws a table that is not right to left,
+/// reads left to right although most of its cells are Arabic; the same cells drawn from the right
+/// read right to left. Without the drawing order, the cells' script decides, as before.
+#[test]
+fn a_ruled_table_runs_the_way_its_cells_were_drawn() {
+    let grid = || {
+        let mut rules: Vec<[f32; 4]> = [5.0, 30.0, 54.0].iter().map(|&y| [5.0, y, 190.0, y]).collect();
+        rules.extend([5.0, 90.0, 190.0].iter().map(|&x| [x, 5.0, x, 54.0]));
+        rules
+    };
+    // "القسم" | "المالية" over "الرقم" | "12": Arabic drawn visually, each row's left cell first.
+    let mut v = Vec::new();
+    word(&mut v, "مسقلا", 10.0, 10.0, 6.0);
+    word(&mut v, "ةيلاملا", 100.0, 10.0, 6.0);
+    word(&mut v, "مقرلا", 10.0, 34.0, 6.0);
+    word(&mut v, "12", 100.0, 34.0, 6.0);
+    let t = layout(v);
+    assert_eq!(t.drawn.len(), t.glyphs.len());
+    assert_eq!(t.rows_text(&grid()), "القسم\tالمالية\nالرقم\t12");
+    // Without the drawing order: most cells are Arabic, so right to left.
+    let unknown = PageText { drawn: Vec::new(), ..t.clone() };
+    assert_eq!(unknown.rows_text(&grid()), "المالية\tالقسم\n12\tالرقم");
+    // The same cells drawn from the right: right to left.
+    let mut v = Vec::new();
+    word(&mut v, "ةيلاملا", 100.0, 10.0, 6.0);
+    word(&mut v, "مسقلا", 10.0, 10.0, 6.0);
+    word(&mut v, "12", 100.0, 34.0, 6.0);
+    word(&mut v, "مقرلا", 10.0, 34.0, 6.0);
+    assert_eq!(layout(v).rows_text(&grid()), "المالية\tالقسم\n12\tالرقم");
+}
+
 /// A ruled table reads cell by cell: a cell's lines join into one, and its cells sit side by side
 /// with a tab, while text outside the grid reads as rows around it.
 #[test]
@@ -3383,6 +3416,7 @@ fn vertical_lines_keep_reading_order() {
         glyphs: vec![cell("日", 40.0, 10.0), cell("本", 40.0, 20.0), cell("語", 20.0, 10.0), cell("文", 20.0, 20.0)],
         line_of: vec![0, 0, 1, 1],
         space_before: vec![false; 4],
+        drawn: Vec::new(),
         truncated: false,
     };
     let all = t.glyphs_in([0.0, 0.0, 60.0, 40.0]);
@@ -4184,6 +4218,7 @@ fn the_glyph_at_a_point_is_the_first_whose_box_holds_it() {
         glyphs: vec![em_box("a", 0.0, 0.0, 10.0, 10.0), em_box("b", 8.0, 0.0, 20.0, 10.0)],
         line_of: vec![0, 0],
         space_before: vec![false, false],
+        drawn: Vec::new(),
         truncated: false,
     };
     assert_eq!(text.glyph_at(5.0, 5.0), Some(0));

@@ -110,6 +110,10 @@ pub struct PageText {
     pub line_of: Vec<u32>,
     /// `true` when a word break precedes the glyph on the same line.
     pub space_before: Vec<bool>,
+    /// For each glyph: its place in the order the page drew its text ([`layout`] keeps it). Empty
+    /// when it is not known (text put together some other way); [`Self::rows_text`] reads a ruled
+    /// table's direction from it.
+    pub drawn: Vec<u32>,
     /// The page's content was cut at the renderer's limits (#623), so this text is incomplete:
     /// whatever the cut part drew is missing, and a search over it can miss.
     pub truncated: bool,
@@ -757,8 +761,10 @@ impl PageText {
     /// (`[x0, y0, x1, y1]`, y down). A glyph whose centre has a rule above, below, left and right of
     /// it is in the cell they bound when another cell shares that cell's top and bottom rules (a
     /// frame around the page is no table). A cell's lines join with a space and a row's cells are
-    /// tab-separated, right to left in a table most of whose cells hold right-to-left letters. Text
-    /// outside the tables reads as rows around them. At most [`MAX_TABLE_RULES`] rules of each
+    /// tab-separated in the direction the table runs: the way its rows' cells were drawn, first to
+    /// last, as Word, browsers and the Craft apps draw them (a right-to-left table's first cell is
+    /// on the right); where that is not known, right to left in a table most of whose cells hold
+    /// right-to-left letters. Text outside the tables reads as rows around them. At most [`MAX_TABLE_RULES`] rules of each
     /// direction are looked at.
     pub fn rows_text(&self, rules: &[[f32; 4]]) -> String {
         let all: Vec<usize> = (0..self.glyphs.len()).collect();
@@ -839,7 +845,7 @@ impl PageText {
                 }
                 table_rows.push((top, cells));
             }
-            let right_to_left = right > left;
+            let right_to_left = self.drawn_right_to_left(&table_rows).unwrap_or(right > left);
             for (top, mut cells) in table_rows {
                 if right_to_left {
                     cells.reverse();
@@ -876,8 +882,36 @@ impl PageText {
     }
 }
 
+impl PageText {
+    /// Which way a ruled table runs, from the order its cells were drawn: each row with two
+    /// cells holding text says whether the first drawn of them is on the right; the table runs
+    /// the way most rows say. `None` when the drawing order is not known or no row says.
+    fn drawn_right_to_left(&self, rows: &[TableRow]) -> Option<bool> {
+        if self.drawn.len() != self.glyphs.len() {
+            return None;
+        }
+        let first_drawn = |members: &[usize]| members.iter().filter_map(|&i| self.drawn.get(i).copied()).min();
+        let (mut right, mut left) = (0usize, 0usize);
+        for (_, cells) in rows {
+            // Cells left to right, each with the first of its glyphs drawn.
+            let drawn: Vec<u32> = cells.iter().filter_map(|(_, members)| first_drawn(members)).collect();
+            if drawn.len() < 2 {
+                continue;
+            }
+            let rising = drawn.windows(2).filter(|w| w[0] < w[1]).count();
+            let falling = drawn.windows(2).filter(|w| w[0] > w[1]).count();
+            if falling > rising {
+                right += 1;
+            } else if rising > falling {
+                left += 1;
+            }
+        }
+        (right != left).then_some(right > left)
+    }
+}
+
 /// A ruled table's row for [`PageText::rows_text`]: its top (half points) and its cells, each its
-/// left edge and its glyphs.
+/// left edge and its glyphs, left to right.
 type TableRow = (i64, Vec<(i64, Vec<usize>)>);
 
 /// A ruled line is at most this thick (points); a filled bar drawn as a rule is too.
