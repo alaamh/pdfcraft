@@ -11,6 +11,7 @@ mod extract;
 mod help;
 mod info_repairs;
 mod info_standards;
+mod javascript;
 mod mcp_compact;
 mod mcp_live;
 mod option_operands;
