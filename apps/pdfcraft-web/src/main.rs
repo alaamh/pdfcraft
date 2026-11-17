@@ -7,6 +7,7 @@
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod api;
+mod startup;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
@@ -54,8 +55,15 @@ fn main() {
                     if query_flag("embedded") {
                         app.embedded = true;
                     }
-                    // `?file=<url>` opens a PDF from a URL (same-origin or CORS-enabled).
-                    if let Some(url) = query_param("file") {
+                    // `?javascript=off`: a viewer of files it did not make runs none of their
+                    // scripts, whatever the saved preference says (set after the settings).
+                    if !startup::javascript_allowed(query_param("javascript").as_deref()) {
+                        app.session.set_javascript(false);
+                    }
+                    // `?file=<url>` opens a PDF from a URL (same-origin or CORS-enabled), unless
+                    // `?remote-file=off` says the host hands files over itself.
+                    let file_param = query_param("file");
+                    if let Some(url) = startup::remote_file(file_param.as_deref(), query_param("remote-file").as_deref()).map(str::to_owned) {
                         let opens = opens.clone();
                         let ctx = cc.egui_ctx.clone();
                         wasm_bindgen_futures::spawn_local(async move {
