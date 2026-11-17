@@ -3315,6 +3315,33 @@ fn right_to_left_rows_read_right_to_left() {
     assert_eq!(t.column_text(&all), "שלום\tעולם");
 }
 
+/// A right-to-left table reads every row right to left, its rows of numbers too: the direction is
+/// the table's (most of its cells are right-to-left words), not each row's, so the cells of a
+/// row with a number cell keep the order of the header above them.
+#[test]
+fn a_right_to_left_table_reads_its_number_rows_right_to_left_too() {
+    let mut v = Vec::new();
+    // Header: "שם" (right) and "כמות" (left); one row: "תפוח" (right) and "12" (left).
+    word(&mut v, "םש", 100.0, 10.0, 6.0);
+    word(&mut v, "תומכ", 10.0, 10.0, 6.0);
+    word(&mut v, "חופת", 100.0, 34.0, 6.0);
+    word(&mut v, "12", 10.0, 34.0, 6.0);
+    let t = layout(v);
+    let all = t.glyphs_in([0.0, 0.0, 200.0, 60.0]);
+    assert_eq!(t.column_text(&all), "שם\tכמות\nתפוח\t12");
+    // A left-to-right table with one row of right-to-left words reads left to right throughout.
+    let mut v = Vec::new();
+    word(&mut v, "Name", 10.0, 10.0, 6.0);
+    word(&mut v, "Qty", 100.0, 10.0, 6.0);
+    word(&mut v, "םש", 10.0, 34.0, 6.0);
+    word(&mut v, "תומכ", 100.0, 34.0, 6.0);
+    word(&mut v, "Pear", 10.0, 58.0, 6.0);
+    word(&mut v, "7", 100.0, 58.0, 6.0);
+    let t = layout(v);
+    let all = t.glyphs_in([0.0, 0.0, 200.0, 80.0]);
+    assert_eq!(t.column_text(&all), "Name\tQty\nשם\tכמות\nPear\t7");
+}
+
 /// Vertical lines (CJK vertical writing) come out one per row, in reading order.
 #[test]
 fn vertical_lines_keep_reading_order() {
