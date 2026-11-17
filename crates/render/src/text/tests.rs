@@ -4365,3 +4365,17 @@ fn an_unattached_alphabetic_mark_reads_with_the_glyphs_at_its_place() {
     let text = layout(v).plain_text();
     assert_eq!(text, "שלום\u{345}ab");
 }
+
+/// Arabic-Indic digits (bidi class AN) in a left-to-right line keep the order they are written in
+/// (UAX #9: W7 turns only European digits after left-to-right text into left-to-right ones; Arabic
+/// numbers and the separators between them read as right-to-left), so "١، ٢، ٣", drawn as
+/// "٣ ،٢ ،١", reads back as written (UPS-20).
+#[test]
+fn arabic_indic_digits_with_arabic_commas_in_a_left_to_right_line_read_as_written() {
+    // Drawn left to right: "and" then the run as a bidi renderer lays it out.
+    let drawn = [("and", 10.0), ("٣", 40.0), ("،٢", 52.0), ("،١", 70.0)];
+    assert_eq!(lines(&drawn.map(|(s, x)| (s, x, 10.0))), "and ١، ٢، ٣");
+    // European digits after left-to-right text stay left to right.
+    let european = [("and", 10.0), ("1,", 40.0), ("2,", 58.0), ("3", 76.0)];
+    assert_eq!(lines(&european.map(|(s, x)| (s, x, 10.0))), "and 1, 2, 3");
+}
