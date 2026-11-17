@@ -280,3 +280,48 @@ mod page_argument_tests {
         }
     }
 }
+
+/// A one-page 300×300 pt PDF drawing `body` in Helvetica as `/F1`.
+fn page_with(body: &str) -> Vec<u8> {
+    let objs: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 300 300] >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >>".into(),
+        format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len()),
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+    out
+}
+
+#[test]
+fn text_rows_reads_a_table_drawn_column_by_column_row_by_row() {
+    // A browser's print draws a table one column at a time: content order is Role, Applicant,
+    // Finance, then the second column.
+    let mut body = String::new();
+    for (x, cells) in [(20, ["Role", "Applicant", "Finance"]), (150, ["Time", "One day", "Two hours"])] {
+        for (row, cell) in cells.iter().enumerate() {
+            body += &format!("BT /F1 12 Tf {x} {} Td ({cell}) Tj ET\n", 250 - 30 * row);
+        }
+    }
+    let path = tmp("table.pdf");
+    std::fs::write(&path, page_with(&body)).unwrap();
+    let rows = Command::new(BIN).args(["text", path.to_str().unwrap(), "--rows"]).output().unwrap();
+    assert!(rows.status.success(), "{}", String::from_utf8_lossy(&rows.stderr));
+    assert_eq!(String::from_utf8_lossy(&rows.stdout), "Role\tTime\nApplicant\tOne day\nFinance\tTwo hours\n");
+    // Without --rows the text is in reading order, as before.
+    let plain = Command::new(BIN).args(["text", path.to_str().unwrap()]).output().unwrap();
+    assert!(plain.status.success());
+    assert_ne!(String::from_utf8_lossy(&plain.stdout), String::from_utf8_lossy(&rows.stdout));
+}

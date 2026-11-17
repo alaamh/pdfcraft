@@ -103,6 +103,7 @@ pub(crate) fn text(args: &[String]) -> Result<(), CliError> {
             options.next();
         }
     }
+    let rows = args.iter().any(|a| a == "--rows");
     let password = flag(args, "--password");
     let mut bytes = read(path)?;
     // The renderer takes only the user password of R2–R4 files; `Session::open` takes either.
@@ -145,7 +146,10 @@ pub(crate) fn text(args: &[String]) -> Result<(), CliError> {
         if n > 0 {
             stdout_line(format_args!("\u{c}"))?;
         }
-        stdout_line(format_args!("{}", out.text.map(|t| t.plain_text()).unwrap_or_default()))?;
+        // --rows: one line per visual row, side-by-side pieces (table cells) tab-separated, as a
+        // column selection copies them; otherwise reading order.
+        let text = out.text.map(|t| if rows { t.column_text(&(0..t.glyphs.len()).collect::<Vec<_>>()) } else { t.plain_text() });
+        stdout_line(format_args!("{}", text.unwrap_or_default()))?;
     }
     if failed.is_empty() {
         Ok(())
