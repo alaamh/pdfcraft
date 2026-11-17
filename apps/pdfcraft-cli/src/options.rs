@@ -103,6 +103,7 @@ pub(crate) const AUDIT_OPTIONS: &[OptionSpec] = &[OptionSpec { name: "--password
 
 pub(crate) const TEXT_OPTIONS: &[OptionSpec] = &[
     OptionSpec { name: "--page", takes_value: true },
+    OptionSpec { name: "--rows", takes_value: false },
     OptionSpec { name: "--password", takes_value: true },
     OptionSpec { name: "--javascript", takes_value: false },
 ];
