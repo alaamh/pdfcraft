@@ -204,9 +204,17 @@ pub(super) fn union(a: &mut [f32; 4], b: &[f32; 4]) {
 pub fn layout(glyphs: Vec<TextGlyph>) -> PageText {
     let (order, line_of, space_before) = arrange(&glyphs);
     let mut slots: Vec<Option<TextGlyph>> = glyphs.into_iter().map(Some).collect();
-    // Each glyph is emitted exactly once.
-    let glyphs = order.iter().filter_map(|i| slots.get_mut(*i).and_then(Option::take)).collect();
-    PageText { glyphs, line_of, space_before, truncated: false }
+    // Each glyph is emitted exactly once, and keeps the place it was drawn at.
+    let mut drawn = Vec::with_capacity(order.len());
+    let glyphs = order
+        .iter()
+        .filter_map(|&i| {
+            let g = slots.get_mut(i).and_then(Option::take)?;
+            drawn.push(u32::try_from(i).unwrap_or(u32::MAX));
+            Some(g)
+        })
+        .collect();
+    PageText { glyphs, line_of, space_before, drawn, truncated: false }
 }
 
 /// The word-gap threshold between neighbouring glyphs `p` and `c` on a line whose threshold is `threshold`: it follows
