@@ -3315,11 +3315,10 @@ fn right_to_left_rows_read_right_to_left() {
     assert_eq!(t.column_text(&all), "שלום\tעולם");
 }
 
-/// A right-to-left table reads every row right to left, its rows of numbers too: the direction is
-/// the table's (most of its cells are right-to-left words), not each row's, so the cells of a
-/// row with a number cell keep the order of the header above them.
+/// A ruled right-to-left table reads every row right to left, its rows of numbers too: the
+/// direction is the table's (most of its cells are right-to-left words), not each row's.
 #[test]
-fn a_right_to_left_table_reads_its_number_rows_right_to_left_too() {
+fn a_ruled_right_to_left_table_reads_its_number_rows_right_to_left_too() {
     let mut v = Vec::new();
     // Header: "שם" (right) and "כמות" (left); one row: "תפוח" (right) and "12" (left).
     word(&mut v, "םש", 100.0, 10.0, 6.0);
@@ -3327,8 +3326,9 @@ fn a_right_to_left_table_reads_its_number_rows_right_to_left_too() {
     word(&mut v, "חופת", 100.0, 34.0, 6.0);
     word(&mut v, "12", 10.0, 34.0, 6.0);
     let t = layout(v);
-    let all = t.glyphs_in([0.0, 0.0, 200.0, 60.0]);
-    assert_eq!(t.column_text(&all), "שם\tכמות\nתפוח\t12");
+    let mut rules: Vec<[f32; 4]> = [5.0, 30.0, 50.0].iter().map(|&y| [5.0, y, 190.0, y]).collect();
+    rules.extend([5.0, 90.0, 190.0].iter().map(|&x| [x, 5.0, x, 50.0]));
+    assert_eq!(t.rows_text(&rules), "שם\tכמות\nתפוח\t12");
     // A left-to-right table with one row of right-to-left words reads left to right throughout.
     let mut v = Vec::new();
     word(&mut v, "Name", 10.0, 10.0, 6.0);
@@ -3338,8 +3338,34 @@ fn a_right_to_left_table_reads_its_number_rows_right_to_left_too() {
     word(&mut v, "Pear", 10.0, 58.0, 6.0);
     word(&mut v, "7", 100.0, 58.0, 6.0);
     let t = layout(v);
-    let all = t.glyphs_in([0.0, 0.0, 200.0, 80.0]);
-    assert_eq!(t.column_text(&all), "Name\tQty\nשם\tכמות\nPear\t7");
+    let mut rules: Vec<[f32; 4]> = [5.0, 30.0, 54.0, 76.0].iter().map(|&y| [5.0, y, 190.0, y]).collect();
+    rules.extend([5.0, 90.0, 190.0].iter().map(|&x| [x, 5.0, x, 76.0]));
+    assert_eq!(t.rows_text(&rules), "Name\tQty\nשם\tכמות\nPear\t7");
+}
+
+/// A ruled table reads cell by cell: a cell's lines join into one, and its cells sit side by side
+/// with a tab, while text outside the grid reads as rows around it.
+#[test]
+fn ruled_table_cells_read_whole_between_the_text_around_them() {
+    let mut v = Vec::new();
+    word(&mut v, "Intro", 10.0, 10.0, 6.0);
+    word(&mut v, "Name", 12.0, 32.0, 6.0);
+    // Two lines in one cell.
+    word(&mut v, "Long", 102.0, 32.0, 6.0);
+    word(&mut v, "text", 102.0, 46.0, 6.0);
+    word(&mut v, "Apple", 12.0, 62.0, 6.0);
+    word(&mut v, "12", 102.0, 62.0, 6.0);
+    word(&mut v, "End", 10.0, 90.0, 6.0);
+    let t = layout(v);
+    // The grid: rows at y 30, 58 and 76; columns at x 10, 100 and 190 (zero-thickness strokes).
+    let mut rules: Vec<[f32; 4]> = [30.0, 58.0, 76.0].iter().map(|&y| [10.0, y, 190.0, y]).collect();
+    rules.extend([10.0, 100.0, 190.0].iter().map(|&x| [x, 30.0, x, 76.0]));
+    assert_eq!(t.rows_text(&rules), "Intro\nName\tLong text\nApple\t12\nEnd");
+    // Without rules it is the column text.
+    assert_eq!(t.rows_text(&[]), t.column_text(&(0..t.glyphs.len()).collect::<Vec<_>>()));
+    // A frame around everything is not a table: one cell alone in its row is not a table's.
+    let frame = [[0.0, 0.0, 200.0, 0.0], [0.0, 120.0, 200.0, 120.0], [0.0, 0.0, 0.0, 120.0], [200.0, 0.0, 200.0, 120.0]];
+    assert_eq!(t.rows_text(&frame), t.rows_text(&[]));
 }
 
 /// Vertical lines (CJK vertical writing) come out one per row, in reading order.

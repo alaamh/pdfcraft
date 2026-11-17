@@ -737,38 +737,9 @@ impl PageText {
             }
         }
         let rtl = |members: &[usize]| members.iter().any(|&i| self.glyphs.get(i).is_some_and(|g| g.text.chars().any(is_rtl)));
-        let ltr =
-            |members: &[usize]| members.iter().any(|&i| self.glyphs.get(i).is_some_and(|g| g.text.chars().any(|c| c.is_alphabetic() && !is_rtl(c))));
-        // Each row's direction. A row of one piece is right to left when its piece is. Rows of
-        // pieces side by side next to each other are one table, and read in the table's direction:
-        // right to left when more of its pieces hold right-to-left letters than left-to-right
-        // ones, so a row of numbers keeps the order of the header above it.
-        let mut directions: Vec<bool> = rows.iter().map(|(_, _, m)| m.iter().all(|&k| lines.get(k).is_some_and(|(p, _)| rtl(p)))).collect();
-        let mut start = 0;
-        while start < rows.len() {
-            let wide = |r: usize| rows.get(r).is_some_and(|(_, _, m)| m.len() > 1);
-            if !wide(start) {
-                start += 1;
-                continue;
-            }
-            let mut end = start;
-            while wide(end) {
-                end += 1;
-            }
-            let (mut right, mut left) = (0usize, 0usize);
-            for (_, _, members) in rows.get(start..end).unwrap_or_default() {
-                for (piece, _) in members.iter().filter_map(|&k| lines.get(k)) {
-                    right += usize::from(rtl(piece));
-                    left += usize::from(ltr(piece));
-                }
-            }
-            for d in directions.get_mut(start..end).unwrap_or_default() {
-                *d = right > left;
-            }
-            start = end;
-        }
         let mut out = Vec::with_capacity(rows.len());
-        for ((_, _, mut members), right_to_left) in rows.into_iter().zip(directions) {
+        for (_, _, mut members) in rows {
+            let right_to_left = members.iter().all(|&k| lines.get(k).is_some_and(|(m, _)| rtl(m)));
             members.sort_by(|a, b| {
                 let x = |k: usize| lines.get(k).map_or(0.0, |(_, bb)| bb[0]);
                 if right_to_left { x(*b).total_cmp(&x(*a)) } else { x(*a).total_cmp(&x(*b)) }
@@ -779,6 +750,141 @@ impl PageText {
         out.join("\n")
     }
 }
+
+impl PageText {
+    /// The page's text one visual row per line ([`Self::column_text`] of every glyph), with ruled
+    /// tables read cell by cell. `rules` are the page's ruled lines in page view space
+    /// (`[x0, y0, x1, y1]`, y down). A glyph whose centre has a rule above, below, left and right of
+    /// it is in the cell they bound when another cell shares that cell's top and bottom rules (a
+    /// frame around the page is no table). A cell's lines join with a space and a row's cells are
+    /// tab-separated, right to left in a table most of whose cells hold right-to-left letters. Text
+    /// outside the tables reads as rows around them. At most [`MAX_TABLE_RULES`] rules of each
+    /// direction are looked at.
+    pub fn rows_text(&self, rules: &[[f32; 4]]) -> String {
+        let all: Vec<usize> = (0..self.glyphs.len()).collect();
+        let thin = |a: f32, b: f32| (b - a).abs() <= RULE_THIN;
+        let finite = |r: &&[f32; 4]| r.iter().all(|v| v.is_finite());
+        let horizontal: Vec<&[f32; 4]> =
+            rules.iter().filter(finite).filter(|r| thin(r[1], r[3]) && r[2] - r[0] > RULE_THIN).take(MAX_TABLE_RULES).collect();
+        let vertical: Vec<&[f32; 4]> =
+            rules.iter().filter(finite).filter(|r| thin(r[0], r[2]) && r[3] - r[1] > RULE_THIN).take(MAX_TABLE_RULES).collect();
+        if horizontal.len() < 2 || vertical.len() < 2 {
+            return self.column_text(&all);
+        }
+        // Half points: a cell's edges as keys.
+        let key = |v: f32| (v * 2.0).round() as i64;
+        let cell_of = |g: &TextGlyph| -> Option<[i64; 4]> {
+            let (cx, cy) = ((g.rect[0] + g.rect[2]) / 2.0, (g.rect[1] + g.rect[3]) / 2.0);
+            let mut edges = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+            for r in &horizontal {
+                if r[0] - RULE_THIN <= cx && cx <= r[2] + RULE_THIN {
+                    let y = (r[1] + r[3]) / 2.0;
+                    if y <= cy {
+                        edges[1] = edges[1].max(y);
+                    } else {
+                        edges[3] = edges[3].min(y);
+                    }
+                }
+            }
+            for r in &vertical {
+                if r[1] - RULE_THIN <= cy && cy <= r[3] + RULE_THIN {
+                    let x = (r[0] + r[2]) / 2.0;
+                    if x <= cx {
+                        edges[0] = edges[0].max(x);
+                    } else {
+                        edges[2] = edges[2].min(x);
+                    }
+                }
+            }
+            edges.iter().all(|e| e.is_finite()).then(|| edges.map(key))
+        };
+        let cells: Vec<Option<[i64; 4]>> = self.glyphs.iter().map(cell_of).collect();
+        // Rows of a table: (top, bottom) shared by two cells or more.
+        let mut bands: BTreeMap<(i64, i64), Vec<(i64, i64)>> = BTreeMap::new();
+        for c in cells.iter().flatten() {
+            let cols = bands.entry((c[1], c[3])).or_default();
+            if !cols.contains(&(c[0], c[2])) {
+                cols.push((c[0], c[2]));
+            }
+        }
+        bands.retain(|_, cols| cols.len() > 1);
+        if bands.is_empty() {
+            return self.column_text(&all);
+        }
+        let in_table = |i: usize| cells.get(i).copied().flatten().filter(|c| bands.contains_key(&(c[1], c[3])));
+        // Tables: bands each starting where the one before ends.
+        let mut tables: Vec<Vec<(i64, i64)>> = Vec::new();
+        for &band in bands.keys() {
+            match tables.last_mut() {
+                Some(rows) if rows.last().is_some_and(|last| last.1 == band.0) => rows.push(band),
+                _ => tables.push(vec![band]),
+            }
+        }
+        let rtl = |members: &[usize]| members.iter().any(|&i| self.glyphs.get(i).is_some_and(|g| g.text.chars().any(is_rtl)));
+        let ltr =
+            |members: &[usize]| members.iter().any(|&i| self.glyphs.get(i).is_some_and(|g| g.text.chars().any(|c| c.is_alphabetic() && !is_rtl(c))));
+        // (top in view space, text) of every block, put in order at the end.
+        let mut blocks: Vec<(f32, String)> = Vec::new();
+        for rows in &tables {
+            let glyphs_of = |cell: [i64; 4]| -> Vec<usize> { all.iter().copied().filter(|&i| in_table(i) == Some(cell)).collect() };
+            let mut table_rows: Vec<TableRow> = Vec::new();
+            let (mut right, mut left) = (0usize, 0usize);
+            for &(top, bottom) in rows {
+                let mut cols = bands.get(&(top, bottom)).cloned().unwrap_or_default();
+                cols.sort_unstable();
+                let cells: Vec<(i64, Vec<usize>)> = cols.iter().map(|&(x0, x1)| (x0, glyphs_of([x0, top, x1, bottom]))).collect();
+                for (_, members) in &cells {
+                    right += usize::from(rtl(members));
+                    left += usize::from(ltr(members));
+                }
+                table_rows.push((top, cells));
+            }
+            let right_to_left = right > left;
+            for (top, mut cells) in table_rows {
+                if right_to_left {
+                    cells.reverse();
+                }
+                let text: Vec<String> = cells
+                    .iter()
+                    .map(|(_, members)| {
+                        self.column_text(members).split(['\n', '\t']).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+                    })
+                    .collect();
+                blocks.push((top as f32 / 2.0, text.join("\t")));
+            }
+        }
+        // The text around the tables: what lies above each table's top, in turn.
+        let tops: Vec<f32> = tables.iter().filter_map(|rows| rows.first().map(|r| r.0 as f32 / 2.0)).collect();
+        let mut segments: Vec<Vec<usize>> = vec![Vec::new(); tops.len() + 1];
+        for &i in &all {
+            if in_table(i).is_some() {
+                continue;
+            }
+            let Some(g) = self.glyphs.get(i) else { continue };
+            let cy = (g.rect[1] + g.rect[3]) / 2.0;
+            let segment = tops.iter().filter(|&&top| top < cy).count();
+            if let Some(s) = segments.get_mut(segment) {
+                s.push(i);
+            }
+        }
+        for members in segments.into_iter().filter(|m| !m.is_empty()) {
+            let top = members.iter().filter_map(|&i| self.glyphs.get(i)).map(|g| g.rect[1]).fold(f32::INFINITY, f32::min);
+            blocks.push((top, self.column_text(&members)));
+        }
+        blocks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        blocks.into_iter().map(|(_, text)| text).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// A ruled table's row for [`PageText::rows_text`]: its top (half points) and its cells, each its
+/// left edge and its glyphs.
+type TableRow = (i64, Vec<(i64, Vec<usize>)>);
+
+/// A ruled line is at most this thick (points); a filled bar drawn as a rule is too.
+const RULE_THIN: f32 = 2.5;
+/// Most rules of each direction [`PageText::rows_text`] looks at: every glyph is checked against
+/// each, so a hostile page's thousands of rules stay bounded.
+pub const MAX_TABLE_RULES: usize = 1024;
 
 /// Line heights above and below a point (or a one-row drag) looked over for a gutter.
 const GUTTER_ROWS: f32 = 4.0;
