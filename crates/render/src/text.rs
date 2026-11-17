@@ -737,9 +737,38 @@ impl PageText {
             }
         }
         let rtl = |members: &[usize]| members.iter().any(|&i| self.glyphs.get(i).is_some_and(|g| g.text.chars().any(is_rtl)));
+        let ltr =
+            |members: &[usize]| members.iter().any(|&i| self.glyphs.get(i).is_some_and(|g| g.text.chars().any(|c| c.is_alphabetic() && !is_rtl(c))));
+        // Each row's direction. A row of one piece is right to left when its piece is. Rows of
+        // pieces side by side next to each other are one table, and read in the table's direction:
+        // right to left when more of its pieces hold right-to-left letters than left-to-right
+        // ones, so a row of numbers keeps the order of the header above it.
+        let mut directions: Vec<bool> = rows.iter().map(|(_, _, m)| m.iter().all(|&k| lines.get(k).is_some_and(|(p, _)| rtl(p)))).collect();
+        let mut start = 0;
+        while start < rows.len() {
+            let wide = |r: usize| rows.get(r).is_some_and(|(_, _, m)| m.len() > 1);
+            if !wide(start) {
+                start += 1;
+                continue;
+            }
+            let mut end = start;
+            while wide(end) {
+                end += 1;
+            }
+            let (mut right, mut left) = (0usize, 0usize);
+            for (_, _, members) in rows.get(start..end).unwrap_or_default() {
+                for (piece, _) in members.iter().filter_map(|&k| lines.get(k)) {
+                    right += usize::from(rtl(piece));
+                    left += usize::from(ltr(piece));
+                }
+            }
+            for d in directions.get_mut(start..end).unwrap_or_default() {
+                *d = right > left;
+            }
+            start = end;
+        }
         let mut out = Vec::with_capacity(rows.len());
-        for (_, _, mut members) in rows {
-            let right_to_left = members.iter().all(|&k| lines.get(k).is_some_and(|(m, _)| rtl(m)));
+        for ((_, _, mut members), right_to_left) in rows.into_iter().zip(directions) {
             members.sort_by(|a, b| {
                 let x = |k: usize| lines.get(k).map_or(0.0, |(_, bb)| bb[0]);
                 if right_to_left { x(*b).total_cmp(&x(*a)) } else { x(*a).total_cmp(&x(*b)) }
