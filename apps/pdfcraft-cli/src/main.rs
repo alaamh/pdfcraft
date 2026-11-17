@@ -82,6 +82,7 @@ pdfcraft-cli info   <file.pdf> [--password PW]            document summary as JS
 pdfcraft-cli render <file.pdf> --page N [--dpi 96] --out x.png   (.png, .jpg, .tif or .pam)
 pdfcraft-cli text   <file.pdf> [--page N] [--rows]         extracted text (pages separated by form feeds);
                                                            --rows: one line per visual row, table cells tab-separated
+                                                           (a ruled table read cell by cell)
 pdfcraft-cli edit   <in.pdf> --out out.pdf [--rotate 1,3:90] [--delete 2,4] [--move 5:1]
                       [--insert-blank 1] [--title T] [--author A] [--full]
                       (options run in order; page numbers refer to the document after the earlier options)

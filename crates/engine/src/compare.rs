@@ -535,6 +535,22 @@ impl crate::Document {
         (pages, truncated)
     }
 
+    /// Page `page`'s ruled lines (0-based) in page view space, the text layer's (points, y down,
+    /// after `/Rotate`), each `[x0, y0, x1, y1]`: what [`pdfcraft_render::text::PageText::rows_text`]
+    /// reads tables from. Empty for a page whose content could not be read whole.
+    pub fn page_rules_in_view(&self, page: usize) -> Vec<[f32; 4]> {
+        let (Some(editor), Some(info)) = (self.editor.as_ref(), self.info.pages.get(page)) else { return Vec::new() };
+        pdfcraft_edit::page_rules(&editor.cos, page)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| {
+                let a = info.user_to_view(r[0] as f32, r[1] as f32);
+                let b = info.user_to_view(r[2] as f32, r[3] as f32);
+                [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
+            })
+            .collect()
+    }
+
     /// The document as a Word, PowerPoint, HTML or RTF file.
     pub fn export_office(&self, format: OfficeFormat) -> Vec<u8> {
         self.export_office_checked(format).bytes

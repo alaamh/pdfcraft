@@ -112,6 +112,8 @@ pub(crate) fn text(args: &[String]) -> Result<(), CliError> {
     // Printing the text is copying it, so ask what `text_extract` asks (#1645): without the
     // permissions password, a document that doesn't allow copying gives no text.
     let mut session = session_for(wants_javascript(args));
+    // --rows: each page's ruled lines, so its tables read cell by cell.
+    let mut rules: Vec<Vec<[f32; 4]>> = Vec::new();
     if let Some(doc) = session.open(path, None, bytes.clone(), password).ok().and_then(|id| session.get(id)) {
         // The engine's hint is about editing in the app; on the command line the way in is
         // `--password`.
@@ -119,6 +121,9 @@ pub(crate) fn text(args: &[String]) -> Result<(), CliError> {
             .map_err(|_| "text: the document's permissions don't allow copying its text; pass the owner password with --password to extract it")?;
         if doc.xfa.is_some() {
             bytes = doc.display.clone();
+        }
+        if rows {
+            rules = (0..doc.info.pages.len()).map(|p| doc.page_rules_in_view(p)).collect();
         }
     }
     let mut r = PageRenderer::new(bytes.clone(), RenderConfig { password: render_password.as_deref().map(Arc::from), ..Default::default() });
@@ -146,9 +151,9 @@ pub(crate) fn text(args: &[String]) -> Result<(), CliError> {
         if n > 0 {
             stdout_line(format_args!("\u{c}"))?;
         }
-        // --rows: one line per visual row, side-by-side pieces (table cells) tab-separated, as a
-        // column selection copies them; otherwise reading order.
-        let text = out.text.map(|t| if rows { t.column_text(&(0..t.glyphs.len()).collect::<Vec<_>>()) } else { t.plain_text() });
+        // --rows: one line per visual row, side-by-side pieces tab-separated, as a column selection
+        // copies them, and a ruled table cell by cell; otherwise reading order.
+        let text = out.text.map(|t| if rows { t.rows_text(rules.get(*p).map_or(&[][..], Vec::as_slice)) } else { t.plain_text() });
         stdout_line(format_args!("{}", text.unwrap_or_default()))?;
     }
     if failed.is_empty() {
