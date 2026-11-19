@@ -3155,7 +3155,7 @@ fn protect_fails_closed_when_randomness_is_unavailable() {
 }
 
 /// A one-page form: a text field and a check box (with appearance states).
-fn form_fixture() -> Vec<u8> {
+pub(crate) fn form_fixture() -> Vec<u8> {
     let objs = [
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv 6 0 R >> >> >> >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>",

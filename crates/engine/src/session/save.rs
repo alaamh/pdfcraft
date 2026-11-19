@@ -110,6 +110,10 @@ impl Session {
     /// opened by the owner need nothing.
     pub fn unlock(&mut self, id: DocId, password: &str) -> Result<(), EditError> {
         let doc = self.doc_mut(id)?;
+        // A permissions password doesn't lift the view-only lock: it is the session's.
+        if doc.view_only {
+            return Err(EditError::ReadOnly(crate::view_only::VIEW_ONLY.into()));
+        }
         let editor = doc.editor.as_mut().ok_or_else(|| EditError::ReadOnly(doc.read_only_reason.clone().unwrap_or_default()))?;
         if editor.cos.permissions().is_none_or(|p| p.owner) {
             return Ok(());
@@ -139,6 +143,9 @@ impl Session {
     /// File ▸ Revert: back to the last saved version (or the file as opened). Undo history is
     /// cleared, as in Acrobat, and the document's opening scripts run again.
     pub fn revert(&mut self, id: DocId) -> Result<(), EditError> {
+        if self.get(id).is_some_and(|d| d.view_only) {
+            return Err(EditError::ReadOnly(crate::view_only::VIEW_ONLY.into()));
+        }
         self.invalidate_javascript(id);
         let doc = self.doc_mut(id)?;
         let editor = doc.editor.as_mut().ok_or_else(|| EditError::ReadOnly(doc.read_only_reason.clone().unwrap_or_default()))?;
@@ -357,6 +364,9 @@ impl Session {
     /// `opts.date` takes the session clock.
     pub fn sign(&self, doc: DocId, id: &pdfcraft_sign::DigitalId, mut opts: SignOptions) -> Result<Arc<Vec<u8>>, EditError> {
         let d = self.get(doc).ok_or(EditError::NoDocument)?;
+        if d.view_only {
+            return Err(EditError::ReadOnly(crate::view_only::VIEW_ONLY.into()));
+        }
         // Encrypted documents are signed under their permissions (the signer checks them).
         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
         if opts.date.is_empty() {
@@ -377,6 +387,9 @@ impl Session {
         tsa: &dyn pdfcraft_sign::TimestampAuthority,
     ) -> Result<Arc<Vec<u8>>, EditError> {
         let d = self.get(doc).ok_or(EditError::NoDocument)?;
+        if d.view_only {
+            return Err(EditError::ReadOnly(crate::view_only::VIEW_ONLY.into()));
+        }
         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
         if opts.date.is_empty() {
             opts.date = self.signing_date();
@@ -392,6 +405,9 @@ impl Session {
     /// current state. An empty `date` takes the session clock; the transport is the caller's.
     pub fn timestamp_document(&self, doc: DocId, tsa: &dyn pdfcraft_sign::TimestampAuthority, date: String) -> Result<Arc<Vec<u8>>, EditError> {
         let d = self.get(doc).ok_or(EditError::NoDocument)?;
+        if d.view_only {
+            return Err(EditError::ReadOnly(crate::view_only::VIEW_ONLY.into()));
+        }
         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
         let date = if date.is_empty() { self.signing_date() } else { date };
         let cos = writable(&editor.cos)?;
@@ -404,6 +420,9 @@ impl Session {
     /// (PAdES B-LT): an incremental update that never rewrites signed bytes.
     pub fn embed_ltv(&self, doc: DocId, evidence: &pdfcraft_sign::dss::Evidence) -> Result<Arc<Vec<u8>>, EditError> {
         let d = self.get(doc).ok_or(EditError::NoDocument)?;
+        if d.view_only {
+            return Err(EditError::ReadOnly(crate::view_only::VIEW_ONLY.into()));
+        }
         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
         let cos = writable(&editor.cos)?;
         let embedded = Arc::new(pdfcraft_sign::dss::embed(&cos, evidence)?);
@@ -414,6 +433,9 @@ impl Session {
     /// Record that the signed file `bytes` was saved (to `path`): like [`Session::mark_saved`],
     /// and the edit history before signing is dropped (signing can't be undone).
     pub fn mark_signed(&mut self, id: DocId, bytes: Arc<Vec<u8>>, path: Option<String>) -> Result<(), EditError> {
+        if self.get(id).is_some_and(|d| d.view_only) {
+            return Err(EditError::ReadOnly(crate::view_only::VIEW_ONLY.into()));
+        }
         self.mark_saved(id, bytes, path)?;
         let doc = self.doc_mut(id)?;
         if let Some(e) = doc.editor.as_mut() {

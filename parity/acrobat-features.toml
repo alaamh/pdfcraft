@@ -6153,6 +6153,18 @@ tools = []
 evidence = []
 notes = "legacy"
 
+[[feature]]
+id = "protect.view-only-session"
+title = "View-only session: a host locks every document against change, menus and tool bar stay"
+area = "G"
+tier = "P1"
+milestone = "M8"
+status = "shipped"
+commands = ["file.view_only"]
+tools = []
+evidence = ["crates/engine/src/view_only_tests.rs::every_edit_undo_redo_revert_and_signing_is_refused", "crates/engine/src/view_only_tests.rs::the_registry_is_classified_and_greys_every_change", "crates/engine/src/view_only_tests.rs::nothing_lifts_it_not_another_document_nor_a_permissions_password", "crates/ui-egui/tests/it/view_only.rs::the_host_set_up_locks_it_through_the_control_channel_and_the_menus_stay", "crates/ui-egui/tests/it/view_only.rs::typing_into_a_form_and_ticking_its_boxes_change_nothing", "crates/ui-egui/tests/it/view_only.rs::page_reorder_a_dropped_file_and_the_keys_change_nothing", "crates/ui-egui/tests/it/view_only.rs::save_and_a_save_as_over_its_own_file_are_refused"]
+notes = "Not an Acrobat feature: an embedding host (a web page through window.pdfcraft.execute, the control channel's ui.command) runs file.view_only once after opening a PDF. From then on every edit, Undo, Redo, Revert, signing, the permissions password and Save are refused for every document of the session, and the commands that change a document are greyed; reading, copying, find, zoom, navigation, printing, exporting and a Save As to another file stay. Nothing turns it off in the session (crates/engine/src/view_only.rs)."
+
 # ==================================================================================================
 # H. Digital signatures
 # ==================================================================================================

@@ -203,6 +203,8 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("file.close", "Close file", FILE, Some(Shortcut::cmd("W")), Document, "close"),
     c("file.close_all", "Close all", FILE, Some(Shortcut::cmd_shift("W")), Document, "close"),
     c("file.revert", "Revert", FILE, None, Undo, "rotate_ccw"),
+    // The host's view-only lock (`crate::view_only`): in no menu; it only turns the lock on.
+    c("file.view_only", "View only", None, None, Document, "lock"),
     c("print.dialog", "Print…", FILE, Some(Shortcut::cmd("P")), Printing, "printer"),
     c("file.properties", "Document properties…", FILE, Some(Shortcut::cmd("D")), Document, "info"),
     c("file.word_count", "Word count…", FILE, None, Copying, "hash"),
@@ -486,6 +488,10 @@ pub fn menu(menu: &str) -> impl Iterator<Item = &'static CommandSpec> + '_ {
 /// Whether `spec` can run now, for the document `active` (the focused tab).
 pub fn is_enabled(spec: &CommandSpec, session: &Session, active: Option<DocId>) -> bool {
     let doc = active.and_then(|id| session.get(id));
+    // The view-only lock greys every change, in every document of the session.
+    if (session.view_only() || doc.is_some_and(crate::Document::view_only)) && crate::view_only::refuses(spec) {
+        return false;
+    }
     match spec.needs {
         Nothing => true,
         Document | TwoPageView => doc.is_some(),

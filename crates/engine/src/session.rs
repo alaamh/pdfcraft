@@ -60,4 +60,7 @@ pub struct Session {
     /// The answers the next XFA event takes for its message boxes, set by the caller running it
     /// (`js_run`'s answers, an app's button click) and taken by that event's edit.
     pub(crate) xfa_answers: Option<crate::xfa::XfaAnswers>,
+    /// The view-only lock ([`crate::view_only`]): on for the rest of the session once the host
+    /// turns it on.
+    pub(crate) view_only: bool,
 }

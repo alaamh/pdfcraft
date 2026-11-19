@@ -107,6 +107,7 @@ mod trust_signer;
 mod ui;
 mod updates;
 mod view;
+mod view_only;
 mod viewer;
 mod viewer_prefs;
 mod xfa;
