@@ -197,3 +197,13 @@ A browser with neither WebGPU nor WebGL2 gets a message in place of the app.
 The build uses WebAssembly SIMD (`.cargo/config.toml`), which reads a scanned page about 2.4
 times faster. Every current browser has it (Chrome and Edge 91, Firefox 89, Safari 16.4 and
 later). Older browsers can't load the app.
+
+## A parent on another origin (`?host=frame&origin=<origin>`)
+
+The frame bridge binds the app to one parent: only the parent window at the origin the URL
+names is heard, and every message goes to that origin only. It does not choose who that parent
+may be: the origin is whatever the URL says, so any site can frame the app and name itself. A
+deployment that serves the app for one host must say who may frame it, with
+`Content-Security-Policy: frame-ancestors <host origin>` on the app's pages, or build the allowed
+origins into its own copy. When the origin in the URL is not the parent's, the app runs unhosted
+and can still be edited; it does not go blank.
