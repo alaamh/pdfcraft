@@ -49,6 +49,8 @@ struct StripEntry {
 /// The strip of `place`: its tabs (with group pills) in pane order, then (main strip only) Combine files.
 pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
     let (entries, seen_groups, has_combine) = build_strip_entries(app, ui, place);
+    // No Open in a view-only viewer (`crate::VIEW_ONLY_HIDES`).
+    let with_open = !app.session.view_only();
     let selected = if place == Place::Main && app.combine_showing() {
         Some(StripTab::Combine)
     } else {
@@ -97,7 +99,7 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
         })
     };
 
-    let shown = show_strip_row(ui, place, entries.len(), make_strip, show_strip);
+    let shown = show_strip_row(ui, place, entries.len(), with_open, make_strip, show_strip);
     let Ok(output) = shown else { return };
     let group_rects = paint_group_overlays(app, ui, &output.tab_rects);
     let response = output.response.response.clone();
@@ -180,10 +182,11 @@ fn show_strip_row<'a>(
     ui: &mut egui::Ui,
     place: Place,
     item_count: usize,
+    with_open: bool,
     mut make_strip: impl FnMut() -> TabStrip<'a, StripTab>,
     mut show_strip: impl FnMut(&mut egui::Ui, TabStrip<'a, StripTab>) -> TabStripOutput<StripTab>,
 ) -> Result<TabStripOutput<StripTab>, egui::Response> {
-    if place != Place::Main {
+    if place != Place::Main || !with_open {
         return Ok(show_strip(ui, make_strip()));
     }
     let mut shown = None;

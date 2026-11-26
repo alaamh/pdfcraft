@@ -98,10 +98,13 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     // The button names the choice it shows; a click steps to the next one.
     let theme_label = format!("{}: {theme_label}", tl!("Display theme"));
     let embedded = app.embedded;
+    // A view-only viewer shows its documents only: no Home, Open or Discord (`VIEW_ONLY_HIDES`).
+    let viewer = app.session.view_only();
     let out = TitleBar::new()
         .trailing(|ui, _| {
-            // One click to the community, from anywhere in the app (hidden in embedded mode, #2490).
-            if !embedded {
+            // One click to the community, from anywhere in the app (hidden in embedded mode, #2490,
+            // and in a view-only viewer).
+            if !embedded && !viewer {
                 Button::command("help.discord")
                     .label("Discord")
                     .icon(IconId::new("messages-square"))
@@ -119,7 +122,7 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         })
         .show(ui, |ui, _| {
             let home = app.active.is_none() && !app.combine_showing();
-            if IconButton::new(IconId::new(HOME_ICON)).label(tl!("Home")).selected(home).show(ui).clicked() {
+            if !viewer && IconButton::new(IconId::new(HOME_ICON)).label(tl!("Home")).selected(home).show(ui).clicked() {
                 app.active = None;
                 app.combine_tab.focused = false;
             }

@@ -308,7 +308,7 @@ impl PdfCraftApp {
             return self.combine_can_undo(spec.needs == commands::Needs::Undo);
         }
         // The view-only lock greys every change, typing in a box on the page included.
-        if self.session.view_only() && pdfcraft_engine::view_only::refuses(spec) {
+        if self.session.view_only() && (pdfcraft_engine::view_only::refuses(spec) || crate::VIEW_ONLY_HIDES.contains(&spec.id)) {
             return false;
         }
         // Undo also takes back typing in a box open on the page, and Redo what Undo took there,
