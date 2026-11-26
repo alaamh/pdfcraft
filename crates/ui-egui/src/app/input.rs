@@ -82,8 +82,19 @@ impl PdfCraftApp {
         }
         for (name, bytes) in std::mem::take(&mut self.startup_files) {
             let activate = !self.startup_superseded;
-            if let Err(error) = self.open_bytes_with_focus(ctx, &name, None, bytes.to_vec(), activate) {
-                self.notify_fmt("Couldn't open {name}: {e}", &[("name", &name), ("e", &error)]);
+            let tabs = self.views.len();
+            let opened = self.open_bytes_with_focus(ctx, &name, None, bytes.to_vec(), activate);
+            if let Err(error) = &opened {
+                self.notify_fmt("Couldn't open {name}: {e}", &[("name", &name), ("e", error)]);
+            }
+            // The host hears whether each file it handed in opened ([`crate::HostOpenedFn`]): shown
+            // only once it has a tab, as an encrypted file waits for its password.
+            if let Some(tell) = self.host_opened.as_mut() {
+                match &opened {
+                    Err(e) => tell(&name, Err(e.as_str())),
+                    Ok(_) if self.views.len() > tabs => tell(&name, Ok(())),
+                    Ok(_) => tell(&name, Err("it needs its password to open")),
+                }
             }
         }
     }

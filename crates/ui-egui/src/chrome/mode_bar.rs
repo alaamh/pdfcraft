@@ -58,12 +58,15 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         let document_buttons = ui.available_width() >= 200.0;
         // The document may hide the tools (`crate::viewer_prefs`): the mode strip, the buttons and the search.
         let shown = MODES.iter().position(|(mode, _)| *mode == app.mode);
+        let viewer = app.session.view_only();
         Bar::new(tl!("Modes"), BarKind::Tool)
             .trailing(|ui, _| {
                 if hidden.toolbar {
                     return;
                 }
-                if compact_search {
+                // No command search in a view-only viewer (`crate::VIEW_ONLY_HIDES`).
+                if viewer {
+                } else if compact_search {
                     IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
                 } else {
                     CommandSearch::new("view.palette", tl!("Find tools and commands")).show(ui);
@@ -95,6 +98,10 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 }
             });
     });
+    // No command search in a view-only viewer, whatever opened it (`crate::VIEW_ONLY_HIDES`).
+    if app.palette_open && app.session.view_only() {
+        app.palette_open = false;
+    }
     if app.palette_open {
         let ctx = ui.ctx().clone();
         let entries = palette_entries(app, &ctx);

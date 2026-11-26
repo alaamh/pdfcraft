@@ -78,6 +78,14 @@ pub use canvas::DocView;
 /// 1440-wide screen at 150 % scaling, the tightest common half-screen split on Windows; the mode
 /// bar, tab strip and notice bars adapt below the old 820 minimum (#1913).
 pub const MIN_WINDOW_SIZE: [f32; 2] = [480.0, 520.0];
+
+/// What a view-only viewer does not have at all (the lock, `file.view_only`): the command search,
+/// Open, Close and the Home screen they lead to, and the links out to the makers' community. Not
+/// drawn, greyed in the menus, and refused as commands, so no key or click brings them back
+/// (FINDINGS UPS-12 in Ask AI). The document's own menus and tool bar stay, with every change
+/// greyed by the lock.
+pub const VIEW_ONLY_HIDES: &[&str] =
+    &["view.palette", "file.open", "file.open_recent", "file.close", "file.close_all", "help.discord", "help.github", "help.website"];
 pub use dialogs::properties::PropsTab;
 pub use editing::SaveTarget;
 pub use files::{ExtractOptions, FilePurpose, SplitPlan};
@@ -120,7 +128,7 @@ use dialogs::rename_ui;
 use dialogs::standards_ui;
 use dialogs::word_count_ui;
 pub use home::folders_ui;
-pub use hooks::HostDirtyFn;
+pub use hooks::{HostDirtyFn, HostOpenedFn};
 use menus::tab_context;
 use panels::all_tools_ui;
 use panels::comments_panel;
@@ -511,6 +519,8 @@ pub struct PdfCraftApp {
     pub screen_mode: craft::ui::shell::ScreenMode,
     /// Reports unsaved work, or an open OCR review, to the embedding page (web, see [`HostDirtyFn`]).
     pub host_dirty: Option<HostDirtyFn>,
+    /// Whether each file handed in opened (web, see [`HostOpenedFn`]).
+    pub host_opened: Option<HostOpenedFn>,
     /// The "save changes?" questions of a closing tab or a quit, asked one document at a time.
     pub(crate) close_guard: Option<craft::quit::CloseGuard<DocId>>,
     /// The open `UnsavedChangesDialog` belonging to `close_guard`, kept across a frame panic.

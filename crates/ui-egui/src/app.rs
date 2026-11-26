@@ -400,6 +400,7 @@ impl PdfCraftApp {
             unlock_prompt: None,
             screen_mode: Default::default(),
             host_dirty: None,
+            host_opened: None,
             close_guard: None,
             close_guard_dialog: None,
             props_session: None,
@@ -739,6 +740,39 @@ impl eframe::App for PdfCraftApp {
 }
 
 impl PdfCraftApp {
+    /// Files handed in (a host's open, a `?file=` URL): each opened, and the host told whether
+    /// it is the document shown ([`HostOpenedFn`](crate::HostOpenedFn)).
+    fn open_handed_in(&mut self) {
+        let startup = self.startup_inbox.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        for (name, bytes) in startup {
+            let activate = !self.startup_superseded;
+            let tabs = self.views.len();
+            let opened = self.open_bytes_with_focus(&name, None, bytes, activate);
+            if let Err(e) = &opened {
+                self.notify_fmt("Couldn't open {name}: {e}", &[("name", &name), ("e", e)]);
+            }
+            if let Some(tell) = self.host_opened.as_mut() {
+                // Shown only once it has a tab: an encrypted file waits for its password.
+                match &opened {
+                    Err(e) => tell(&name, Err(e)),
+                    Ok(()) if self.views.len() > tabs => tell(&name, Ok(())),
+                    Ok(()) => tell(&name, Err("it needs its password to open")),
+                }
+            }
+        }
+    }
+
+    /// `?file=` downloads that failed: said in the app, and told to the host as not opened.
+    fn report_failed_downloads(&mut self) {
+        let failed: Vec<(String, String)> = self.failed_inbox.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        for (name, e) in failed {
+            self.notify_fmt("Couldn't open {name}: {e}", &[("name", &name), ("e", &e)]);
+            if let Some(tell) = self.host_opened.as_mut() {
+                tell(&name, Err(&e));
+            }
+        }
+    }
+
     fn logic_unguarded(&mut self, ctx: &egui::Context) {
         #[cfg(test)]
         self.injected_panic(crate::frame_guard::FramePart::Logic);

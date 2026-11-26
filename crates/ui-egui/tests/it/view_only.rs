@@ -349,3 +349,43 @@ fn save_and_a_save_as_over_its_own_file_are_refused() {
     assert!(!app.execute("page.rotate"), "still view only after the copy");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// UPS-12 (Ask AI): a view-only viewer has no command search, no Open, Home or Close, and no
+/// link out to the makers' Discord, and nothing brings them back: not the palette's command or
+/// a host asking for it, not Escape, not a tab's close.
+#[test]
+fn the_command_search_open_home_and_discord_are_not_there_and_nothing_brings_them_back() {
+    let (mut h, c) = control_harness();
+    for label in ["Find tools and commands", "Discord", "Open", "Home"] {
+        assert!(h.query_all_by_label(label).next().is_some(), "unlocked, {label} is there");
+    }
+    call(&mut h, &c, "ui.command", json!({"id": "file.view_only"})).unwrap();
+    h.run_steps(3);
+    let gone = |h: &Harness<'static, PdfCraftApp>| {
+        for label in ["Find tools and commands", "Discord", "Open", "Home"] {
+            assert!(h.query_all_by_label(label).next().is_none(), "{label} is drawn while view only");
+        }
+        assert!(!h.state().palette_open, "the command search is open");
+        assert_eq!(h.state().views.len(), 1, "the document was closed");
+        assert!(h.state().active.is_some(), "the document is not shown");
+    };
+    gone(&h);
+    for id in pdfcraft_ui_egui::VIEW_ONLY_HIDES {
+        assert!(!h.state_mut().execute(id), "{id} ran while view only");
+        h.run_steps(2);
+        gone(&h);
+    }
+    // Opened from inside anyway (the control channel's `palette` view state), then Escape.
+    h.state_mut().palette_open = true;
+    h.run_steps(2);
+    gone(&h);
+    h.key_press(Key::Escape);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::W);
+    h.run_steps(3);
+    gone(&h);
+    h.state_mut().request_close_tab(0);
+    h.state_mut().close_all();
+    h.run_steps(2);
+    gone(&h);
+}

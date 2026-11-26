@@ -47,7 +47,8 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
     };
     let label = if place == Place::Main { tl!("Documents") } else { tl!("Split view documents") };
     let mut strip = DocumentTabs::new(label.to_string(), &tabs).reorderable(true);
-    if place == Place::Main {
+    // No Open in a view-only viewer (`crate::VIEW_ONLY_HIDES`).
+    if place == Place::Main && !app.session.view_only() {
         strip = strip.trailing(|ui| {
             Button::command("file.open").variant(craft::theme::Variant::GHOST).icon(IconId::new("plus")).show(ui);
         });
