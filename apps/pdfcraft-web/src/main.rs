@@ -9,6 +9,7 @@
 mod api;
 #[cfg(any(target_arch = "wasm32", test))]
 mod frame;
+#[cfg(any(target_arch = "wasm32", test))]
 mod startup;
 
 #[cfg(target_arch = "wasm32")]

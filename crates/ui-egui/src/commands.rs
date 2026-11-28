@@ -435,7 +435,7 @@ impl PdfCraftApp {
             "file.view_only" => {
                 self.session.lock_view_only();
                 for view in &mut self.views {
-                    view.forms.focus = None;
+                    view.session.forms.focus = None;
                 }
             }
             // PLAN: assumed the dialog openers are `PdfCraftApp` methods named as the sheet gives them (dialogs A-3..A-10), taking no argument unless the sheet names one.

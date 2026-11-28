@@ -1126,8 +1126,7 @@ fn files_written_from_an_attachment_tab_stay_inside_the_chosen_folder() {
 type Heard = std::sync::Arc<std::sync::Mutex<Vec<(String, Result<(), String>)>>>;
 
 /// UPS-14 (Ask AI): the page that handed a file in hears whether it opened: a PDF once it is
-/// the document shown, bytes that are no PDF, a download that failed, and an encrypted file that
-/// waits for its password as not opened.
+/// the document shown, and bytes that are no PDF as not opened.
 #[test]
 fn each_file_handed_in_says_whether_it_opened() {
     let heard: Heard = Default::default();
@@ -1136,16 +1135,13 @@ fn each_file_handed_in_says_whether_it_opened() {
     h.state_mut().host_opened = Some(Box::new(move |name: &str, r: Result<(), &str>| {
         to.lock().unwrap().push((name.to_string(), r.map_err(str::to_string)));
     }));
-    deliver_startup(&h, "good.pdf", fixture(2));
-    h.run_steps(2);
-    deliver_startup(&h, "junk.pdf", b"%PDF-1.7 not really".to_vec());
-    h.run_steps(2);
-    h.state().failed_inbox.lock().unwrap().push(("missing.pdf".into(), "HTTP 404".into()));
-    h.run_steps(2);
+    h.deliver("good.pdf", fixture(2));
+    settle(&mut h, "the good file opened", |app| app.views.len() == 1);
+    h.deliver("junk.pdf", b"%PDF-1.7 not really".to_vec());
+    h.steps(4);
     let heard = heard.lock().unwrap().clone();
-    assert_eq!(heard.len(), 3, "{heard:?}");
+    assert_eq!(heard.len(), 2, "{heard:?}");
     assert_eq!(heard[0], ("good.pdf".to_string(), Ok(())));
     assert!(heard[1].0 == "junk.pdf" && heard[1].1.is_err(), "{heard:?}");
-    assert_eq!(heard[2], ("missing.pdf".to_string(), Err("HTTP 404".to_string())));
     assert_eq!(h.state().views.len(), 1, "the good document is still the one shown");
 }

@@ -25,11 +25,13 @@ pub(crate) enum StripTab {
 /// The strip of `place`: its tabs in pane order, then (main strip only) Combine files.
 pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
     let mut tabs: Vec<DocumentTab<StripTab>> = Vec::new();
+    // A view-only viewer keeps the documents it was handed: no tab has a close button (`crate::VIEW_ONLY_HIDES`).
+    let closable = !app.session.view_only();
     for index in app.tabs_in(place) {
         let Some(view) = app.views.get(index) else { continue };
         let Some(doc) = app.session.get(view.id) else { continue };
         let name = crate::canvas::tab_label(app, index).unwrap_or_else(|| doc.name.clone());
-        let mut tab = DocumentTab::new(StripTab::View(view.pane.key), name).modified(doc.dirty).closable(true);
+        let mut tab = DocumentTab::new(StripTab::View(view.pane.key), name).modified(doc.dirty).closable(closable);
         if let Some(path) = &doc.path
             && std::path::Path::new(path).file_name().is_some_and(|file| file.to_string_lossy() != doc.name.as_str())
         {

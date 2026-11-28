@@ -3,15 +3,17 @@
 //! form field, page drag, dropped file or save changes the document or its file, the menus and
 //! tool bar stay with every change greyed, and reading, finding, zoom and the page box still work.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+use craft::host::{Picked, ScriptedFiles};
 use egui::{Key, Modifiers, PointerButton};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use pdfcraft_engine::Edit;
-use pdfcraft_ui_egui::control::{ControlClient, Reply};
 use pdfcraft_ui_egui::{PdfCraftApp, SaveTarget};
-use serde_json::{Value, json};
+use serde_json::json;
+
+use crate::control::{ControlClient, call};
 
 /// An `n`-page document; page `i` shows "Page i+1".
 fn fixture(n: usize) -> Vec<u8> {
@@ -107,69 +109,63 @@ const READS: &[&str] = &[
 ];
 
 /// The fixture with an edit to undo and one to redo, then locked as the host locks it.
-fn locked_app() -> PdfCraftApp {
-    let mut app = PdfCraftApp::new();
-    app.set_option("language", "en").unwrap();
-    app.open_bytes("doc.pdf", None, fixture(3)).unwrap();
-    assert!(app.apply_edit(Edit::RotatePages { pages: vec![0], degrees: 90 }));
-    assert!(app.apply_edit(Edit::RotatePages { pages: vec![1], degrees: 90 }));
-    app.undo();
-    assert!(app.execute("file.view_only"), "the host's set-up runs file.view_only");
+fn locked_app(ctx: &egui::Context) -> PdfCraftApp {
+    let mut app = crate::support::inline_app();
+    app.set_option(ctx, "language", "en").unwrap();
+    app.open_bytes(ctx, "doc.pdf", None, fixture(3)).unwrap();
+    assert!(app.apply_edit(ctx, Edit::RotatePages { pages: vec![0], degrees: 90 }));
+    assert!(app.apply_edit(ctx, Edit::RotatePages { pages: vec![1], degrees: 90 }));
+    app.undo(ctx);
+    assert!(app.execute(ctx, "file.view_only"), "the host's set-up runs file.view_only");
     app
 }
 
 #[test]
 fn every_change_is_refused_and_reading_still_runs() {
-    let mut app = locked_app();
+    let ctx = egui::Context::default();
+    let mut app = locked_app(&ctx);
     let before = saved(&app);
     assert_eq!(rotations(&app), [90, 0, 0]);
     for id in CHANGES {
-        assert!(!app.execute(id), "{id} must be refused while view only");
+        assert!(!app.execute(&ctx, id), "{id} must be refused while view only");
     }
     // Undo and Redo of the edits made before the lock, and edits applied directly.
-    app.undo();
-    app.redo();
-    assert!(!app.apply_edit(Edit::RotatePages { pages: vec![2], degrees: 90 }));
-    assert!(!app.apply_edit(Edit::DeletePages { pages: vec![2] }));
+    app.undo(&ctx);
+    app.redo(&ctx);
+    assert!(!app.apply_edit(&ctx, Edit::RotatePages { pages: vec![2], degrees: 90 }));
+    assert!(!app.apply_edit(&ctx, Edit::DeletePages { pages: vec![2] }));
     assert_eq!(rotations(&app), [90, 0, 0], "the document changed");
     assert_eq!(saved(&app), before, "what Save would write changed");
     for id in READS {
-        assert!(app.execute(id), "{id} must still run");
+        assert!(app.execute(&ctx, id), "{id} must still run");
     }
     assert_eq!(saved(&app), before);
     // Asked again (a second set-up), it still answers.
-    assert!(app.execute("file.view_only"));
+    assert!(app.execute(&ctx, "file.view_only"));
     // A document opened later in the session is locked too.
-    app.open_bytes("other.pdf", None, fixture(2)).unwrap();
-    assert!(!app.execute("page.rotate"), "a document opened after the lock is view only too");
+    app.open_bytes(&ctx, "other.pdf", None, fixture(2)).unwrap();
+    assert!(!app.execute(&ctx, "page.rotate"), "a document opened after the lock is view only too");
 }
 
 fn control_harness() -> (Harness<'static, PdfCraftApp>, ControlClient) {
-    let slot: Arc<Mutex<Option<ControlClient>>> = Arc::default();
-    let s = slot.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
-        let mut app = PdfCraftApp::new();
-        app.set_option("language", "en").unwrap();
-        *s.lock().unwrap() = Some(app.attach_control(&cc.egui_ctx));
-        app.open_bytes("doc.pdf", None, fixture(3)).unwrap();
+        crate::support::install_runtime(&cc.egui_ctx);
+        craft::ui::runtime::windows::WindowHost::of(&cc.egui_ctx).keep_access_tree();
+        let mut app = crate::control::new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.attach_control(craft::automation::ControlChannel::new(rx), None);
+        app.open_bytes(&egui::Context::default(), "doc.pdf", None, fixture(3)).unwrap();
         app
     });
     h.run_steps(4);
-    let client = slot.lock().unwrap().take().unwrap();
-    (h, client)
+    (h, tx)
 }
 
-fn call(h: &mut Harness<'static, PdfCraftApp>, c: &ControlClient, method: &str, params: Value) -> Reply {
-    let rx = c.send(method, params);
-    let mut reply = None;
-    let answered = crate::support::step_until(h, |_| {
-        reply = rx.try_recv().ok();
-        reply.is_some()
-    });
-    match reply {
-        Some(r) if answered => r,
-        _ => panic!("{method}: no reply in 30 s"),
-    }
+/// `id` run as a command, as a menu row or a key runs it.
+fn run(h: &mut Harness<'static, PdfCraftApp>, id: &str) -> bool {
+    let ctx = h.ctx.clone();
+    h.state_mut().execute(&ctx, id)
 }
 
 /// Ask AI's viewer (`services/doc-tools/web/protocol.js`, `readOnlyCommands`) runs Read mode,
@@ -189,19 +185,21 @@ fn the_host_set_up_locks_it_through_the_control_channel_and_the_menus_stay() {
         assert!(refused.contains("disabled"), "{id}: {refused}");
     }
     assert_eq!(saved(h.state()), before);
-    // The menus are there, not hidden as the F8 toggle would hide them.
-    for menu in ["File", "Edit", "View"] {
-        assert!(h.query_all_by_label(menu).next().is_some(), "the {menu} menu stays");
+    // The mode bar and its document buttons are there, not hidden as the F8 toggle would hide them.
+    for bar in ["Modes", "Document properties…", "Print…"] {
+        assert!(h.query_all_by_label(bar).next().is_some(), "{bar} stays");
     }
 }
 
 fn organize() -> Harness<'static, PdfCraftApp> {
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
-        let mut app = PdfCraftApp::new();
-        app.set_option("language", "en").unwrap();
-        app.open_bytes("pages.pdf", None, fixture(4)).unwrap();
-        assert!(app.execute("file.view_only"));
-        app.set_option("organize", "on").unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let ctx = egui::Context::default();
+        let mut app = crate::control::new_app();
+        app.set_option(&ctx, "language", "en").unwrap();
+        app.open_bytes(&ctx, "pages.pdf", None, fixture(4)).unwrap();
+        assert!(app.execute(&ctx, "file.view_only"));
+        app.set_option(&ctx, "organize", "on").unwrap();
         app
     });
     h.run_steps(4);
@@ -268,13 +266,15 @@ fn page_reorder_a_dropped_file_and_the_keys_change_nothing() {
 }
 
 fn form_harness() -> Harness<'static, PdfCraftApp> {
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|_cc| {
-        let mut app = PdfCraftApp::new();
-        app.set_option("language", "en").unwrap();
-        app.open_bytes("form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
-        app.set_option("left", "closed").unwrap();
-        app.set_option("zoom", "150").unwrap();
-        assert!(app.execute("file.view_only"));
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let ctx = egui::Context::default();
+        let mut app = crate::control::new_app();
+        app.set_option(&ctx, "language", "en").unwrap();
+        app.open_bytes(&ctx, "form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
+        app.set_option(&ctx, "left", "closed").unwrap();
+        app.set_option(&ctx, "zoom", "150").unwrap();
+        assert!(app.execute(&ctx, "file.view_only"));
         app
     });
     crate::support::settle(&mut h);
@@ -314,7 +314,7 @@ fn typing_into_a_form_and_ticking_its_boxes_change_nothing() {
     h.run_steps(3);
     click_field(&mut h, "agree", 0);
     click_field(&mut h, "size", 1);
-    assert!(!h.state_mut().execute("form.clear"));
+    assert!(!run(&mut h, "form.clear"));
     h.run_steps(2);
     assert!(value(&h, "name").is_empty(), "the field took typing");
     assert!(value(&h, "agree").is_empty() && value(&h, "size").is_empty(), "a box was ticked");
@@ -331,22 +331,40 @@ fn save_and_a_save_as_over_its_own_file_are_refused() {
     let own = dir.join("doc.pdf");
     std::fs::write(&own, fixture(3)).unwrap();
     let on_disk = std::fs::read(&own).unwrap();
-    let mut app = PdfCraftApp::new();
-    app.set_option("language", "en").unwrap();
-    app.open_bytes("doc.pdf", Some(own.to_string_lossy().into_owned()), on_disk.clone()).unwrap();
-    assert!(app.execute("file.view_only"));
-    assert!(!app.save_active(SaveTarget::InPlace));
-    assert!(!app.execute("file.save"));
-    app.save_override = Some(own.to_string_lossy().into_owned());
-    assert!(!app.save_active(SaveTarget::As), "Save As over the document's own file");
-    app.save_override = Some(dir.join(".").join("doc.pdf").to_string_lossy().into_owned());
-    assert!(!app.save_active(SaveTarget::As), "the same file under another spelling");
-    assert_eq!(std::fs::read(&own).unwrap(), on_disk, "the document's file was written");
+    let files = Arc::new(ScriptedFiles::held());
+    let app_files = files.clone();
+    let path = own.to_string_lossy().into_owned();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let ctx = egui::Context::default();
+        let mut app = crate::control::app_with_files(app_files);
+        app.set_option(&ctx, "language", "en").unwrap();
+        app.open_bytes(&ctx, "doc.pdf", Some(path), on_disk).unwrap();
+        assert!(app.execute(&ctx, "file.view_only"));
+        app
+    });
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    assert!(!h.state_mut().save_active(&ctx, SaveTarget::InPlace));
+    assert!(!run(&mut h, "file.save"));
+    h.run_steps(2);
+    assert_eq!(files.open(), 0, "Save asked where to save");
+    // Save As over the document's own file, then the same file under another spelling.
+    for over in [own.clone(), dir.join(".").join("doc.pdf")] {
+        assert!(!h.state_mut().save_active(&ctx, SaveTarget::As), "Save As awaits the picker");
+        h.run_steps(2);
+        assert!(files.answer(Picked::Paths(vec![over.clone()])).is_some(), "Save As asked where");
+        h.run_steps(4);
+        assert!(files.file(&over).is_none(), "Save As wrote over the document's own file ({})", over.display());
+    }
+    assert!(files.written().is_empty(), "the document's file was written: {:?}", files.written());
     let copy = dir.join("copy.pdf");
-    app.save_override = Some(copy.to_string_lossy().into_owned());
-    assert!(app.save_active(SaveTarget::As), "a copy under a new name");
-    assert!(copy.is_file());
-    assert!(!app.execute("page.rotate"), "still view only after the copy");
+    assert!(!h.state_mut().save_active(&ctx, SaveTarget::As));
+    h.run_steps(2);
+    assert!(files.answer(Picked::Paths(vec![copy.clone()])).is_some());
+    h.run_steps(4);
+    assert!(files.file(&copy).is_some(), "a copy under a new name");
+    assert!(!run(&mut h, "page.rotate"), "still view only after the copy");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -356,13 +374,13 @@ fn save_and_a_save_as_over_its_own_file_are_refused() {
 #[test]
 fn the_command_search_open_home_and_discord_are_not_there_and_nothing_brings_them_back() {
     let (mut h, c) = control_harness();
-    for label in ["Find tools and commands", "Discord", "Open", "Home"] {
+    for label in ["Find tools and commands", "Discord", "Open…", "Home", "Close doc.pdf"] {
         assert!(h.query_all_by_label(label).next().is_some(), "unlocked, {label} is there");
     }
     call(&mut h, &c, "ui.command", json!({"id": "file.view_only"})).unwrap();
     h.run_steps(3);
     let gone = |h: &Harness<'static, PdfCraftApp>| {
-        for label in ["Find tools and commands", "Discord", "Open", "Home"] {
+        for label in ["Find tools and commands", "Discord", "Open…", "Home", "Close doc.pdf"] {
             assert!(h.query_all_by_label(label).next().is_none(), "{label} is drawn while view only");
         }
         assert!(!h.state().palette_open, "the command search is open");
@@ -371,7 +389,7 @@ fn the_command_search_open_home_and_discord_are_not_there_and_nothing_brings_the
     };
     gone(&h);
     for id in pdfcraft_ui_egui::VIEW_ONLY_HIDES {
-        assert!(!h.state_mut().execute(id), "{id} ran while view only");
+        assert!(!run(&mut h, id), "{id} ran while view only");
         h.run_steps(2);
         gone(&h);
     }
@@ -384,8 +402,9 @@ fn the_command_search_open_home_and_discord_are_not_there_and_nothing_brings_the
     h.key_press_modifiers(Modifiers::COMMAND, Key::W);
     h.run_steps(3);
     gone(&h);
-    h.state_mut().request_close_tab(0);
-    h.state_mut().close_all();
+    let ctx = h.ctx.clone();
+    h.state_mut().request_close_tab(&ctx, 0);
+    h.state_mut().close_all(&ctx);
     h.run_steps(2);
     gone(&h);
 }
