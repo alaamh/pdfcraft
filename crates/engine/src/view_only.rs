@@ -55,6 +55,7 @@ pub const CHANGES: &[&str] = &[
     "actions.distribution",
     "actions.optimize_scans",
     "ocr.recognize_batch",
+    "edit.bates_files",
 ];
 
 /// Whether the lock refuses command `spec`: everything that needs a right to change the document,

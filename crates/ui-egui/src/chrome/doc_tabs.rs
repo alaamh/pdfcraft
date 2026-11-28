@@ -111,6 +111,8 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
 fn build_strip_entries(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place) -> (Vec<StripEntry>, HashSet<TabGroupId>, bool) {
     let mut entries: Vec<StripEntry> = Vec::new();
     let mut seen_groups: HashSet<TabGroupId> = HashSet::new();
+    // A view-only viewer keeps the documents it was handed: no tab has a close button (`crate::VIEW_ONLY_HIDES`).
+    let view_only = app.session.view_only();
 
     for index in app.tabs_in(place) {
         let Some(view) = app.views.get(index) else { continue };
@@ -150,7 +152,7 @@ fn build_strip_entries(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place) -> (V
             key: StripTab::View(view.pane.key),
             label: name,
             modified: doc.dirty,
-            closable: !view.pinned,
+            closable: !view.pinned && !view_only,
             tooltip,
             icon: view.pinned.then(|| IconId::new("pin")),
         });
