@@ -17,6 +17,10 @@ impl PdfCraftApp {
     /// Close a tab, asking first if it has unsaved changes. A document under OCR review stays
     /// open until the review is accepted or rejected.
     pub fn request_close_tab(&mut self, ctx: &egui::Context, index: usize) {
+        // A view-only viewer keeps the document it was handed (`crate::VIEW_ONLY_HIDES`).
+        if self.session.view_only() {
+            return;
+        }
         if self.hold_close_for_ocr_review(index) {
             return;
         }
@@ -38,6 +42,9 @@ impl PdfCraftApp {
     /// File ▸ Close all: clean documents close at once; each one with unsaved changes asks.
     /// While a document is under OCR review, nothing closes: the review comes forward first.
     pub fn close_all(&mut self, ctx: &egui::Context) {
+        if self.session.view_only() {
+            return;
+        }
         if self.hold_for_any_ocr_review() {
             return;
         }

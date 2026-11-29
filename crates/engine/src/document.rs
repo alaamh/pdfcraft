@@ -76,6 +76,8 @@ pub struct Document {
     /// applied redactions left that still hold the removed text. The interface shows it; tools
     /// return it.
     pub edit_notices: Vec<EditNotice>,
+    /// The session's view-only lock covers it ([`crate::view_only`]): nothing may change it.
+    pub(crate) view_only: bool,
 }
 
 /// Something the last successful edit did that the user should hear about, never left silent
@@ -551,8 +553,15 @@ impl Document {
         self.editor.as_ref().and_then(|e| e.redo.last()).map(|(l, ..)| l)
     }
 
+    /// It can be edited: the editing parser read it, and it isn't open view only
+    /// ([`crate::view_only`]). Every change the `allows_*` methods allow asks this first.
     pub fn editable(&self) -> bool {
-        self.editor.is_some()
+        self.editor.is_some() && !self.view_only
+    }
+
+    /// It is open view only ([`crate::view_only`]): every change is refused.
+    pub fn view_only(&self) -> bool {
+        self.view_only
     }
 
     /// What the opening password allows; `None` when the document is not encrypted.

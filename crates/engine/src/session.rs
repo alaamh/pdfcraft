@@ -51,4 +51,7 @@ pub struct Session {
     /// What the XFA scripts' time limits are multiplied by (`None`: 1); see
     /// [`Session::with_xfa_time_scale`].
     pub(crate) xfa_time_scale: Option<u32>,
+    /// The view-only lock ([`crate::view_only`]): on for the rest of the session once the host
+    /// turns it on.
+    pub(crate) view_only: bool,
 }

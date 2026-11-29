@@ -124,6 +124,13 @@ impl PdfCraftApp {
             failed(self, ctx);
             return false;
         };
+        // The view-only lock (`pdfcraft_engine::view_only`): Save would write the document's own
+        // file. Save As writes a copy elsewhere, as an export does ([`Self::write_step`]).
+        if self.session.view_only() && matches!(target, SaveTarget::InPlace) {
+            self.notify_tr("This document is open view only: save a copy with Save as… instead");
+            failed(self, ctx);
+            return false;
+        }
         // A signature just placed with Fill & Sign is a removable comment unless it is flattened:
         // ask once whether to lock it into the page (#2149). Only while a Fill & Sign mark is still
         // there (undo may have taken it away), and never on a digitally signed document: locking
@@ -384,7 +391,14 @@ impl PdfCraftApp {
                 },
             );
         }
-        let saved = self.save_doc_to(ctx, id, path, target);
+        // The view-only lock: a Save As that names the document's own file would overwrite it.
+        let own = self.session.get(id).and_then(|d| d.path.as_deref()).is_some_and(|p| crate::same_file(p, &path.to_string_lossy()));
+        let saved = if own && self.session.view_only() {
+            self.notify_tr("This document is open view only: save the copy under another name");
+            false
+        } else {
+            self.save_doc_to(ctx, id, path, target)
+        };
         if !saved {
             self.save_flow.failed(&id);
         }

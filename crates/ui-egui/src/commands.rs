@@ -286,6 +286,10 @@ impl PdfCraftApp {
         if self.combine_showing() && matches!(spec.needs, commands::Needs::Undo | commands::Needs::Redo) {
             return self.combine_can_undo(spec.needs == commands::Needs::Undo);
         }
+        // The view-only lock greys every change, typing in a box on the page included.
+        if self.session.view_only() && (pdfcraft_engine::view_only::refuses(spec) || crate::VIEW_ONLY_HIDES.contains(&spec.id)) {
+            return false;
+        }
         // Undo also takes back typing in a box open on the page, and Redo what Undo took there,
         // with no document step.
         (commands::is_enabled(spec, &self.session, self.active_ids().map(|(_, id)| id))
@@ -433,6 +437,14 @@ impl PdfCraftApp {
                 None => {}
             },
             "file.close_all" => self.close_all(ctx),
+            // The host's view-only lock (`pdfcraft_engine::view_only`): every document of the
+            // session, now and later; an open field editor is closed, as nothing typed may stay.
+            "file.view_only" => {
+                self.session.lock_view_only();
+                for view in &mut self.views {
+                    view.session.forms.focus = None;
+                }
+            }
             // PLAN: assumed the dialog openers are `PdfCraftApp` methods named as the sheet gives them (dialogs A-3..A-10), taking no argument unless the sheet names one.
             "file.revert" => self.ask_revert(),
             "file.properties" => self.open_properties(ctx, PropsTab::Description),

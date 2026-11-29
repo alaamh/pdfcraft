@@ -1282,7 +1282,7 @@ fn a_match_ending_on_a_separator_stops_before_the_next_glyph() {
         let mut space_before = vec![false; 10];
         space_before[5] = !line_break;
         let line_of = (0..10).map(|i| u32::from(line_break && i >= 5)).collect();
-        let page = PageText { glyphs: glyphs.clone(), line_of, space_before, truncated: false };
+        let page = PageText { glyphs: glyphs.clone(), line_of, space_before, drawn: Vec::new(), truncated: false };
         let plain = if line_break { "quick\nbrown" } else { "quick brown" };
         assert_eq!(page.plain_text(), plain);
         assert_eq!(page.find("quick "), vec![0..5]);
@@ -1307,7 +1307,7 @@ fn phrase_search_ignores_repeated_spaces() {
     v.push(g(" ", 52.0, 10.0, 58.0));
     word(&mut v, "brown", 58.0, 10.0, 6.0);
     let n = v.len();
-    let t = PageText { glyphs: v, line_of: vec![0; n], space_before: vec![false; n], truncated: false };
+    let t = PageText { glyphs: v, line_of: vec![0; n], space_before: vec![false; n], drawn: Vec::new(), truncated: false };
     assert_eq!(t.plain_text(), "quick  brown");
     assert_eq!(t.find("quick brown"), vec![0..12]);
     assert_eq!(t.find("quick  brown"), vec![0..12], "the query's own run of spaces is collapsed too");
@@ -2422,6 +2422,7 @@ fn words_and_lines_around_a_glyph() {
         })),
         line_of: vec![0, 0, 0, 0, 0, 1, 1, 1],
         space_before: vec![false, false, false, false, false, false, true, false],
+        drawn: Vec::new(),
         truncated: false,
     };
     assert_eq!(t.word_at(1), Some((0, 1)));
@@ -3315,6 +3316,91 @@ fn right_to_left_rows_read_right_to_left() {
     assert_eq!(t.column_text(&all), "שלום\tעולם");
 }
 
+/// A ruled right-to-left table reads every row right to left, its rows of numbers too: the
+/// direction is the table's (most of its cells are right-to-left words), not each row's.
+#[test]
+fn a_ruled_right_to_left_table_reads_its_number_rows_right_to_left_too() {
+    let mut v = Vec::new();
+    // Header: "שם" (right) and "כמות" (left); one row: "תפוח" (right) and "12" (left).
+    word(&mut v, "םש", 100.0, 10.0, 6.0);
+    word(&mut v, "תומכ", 10.0, 10.0, 6.0);
+    word(&mut v, "חופת", 100.0, 34.0, 6.0);
+    word(&mut v, "12", 10.0, 34.0, 6.0);
+    let t = layout(v);
+    let mut rules: Vec<[f32; 4]> = [5.0, 30.0, 50.0].iter().map(|&y| [5.0, y, 190.0, y]).collect();
+    rules.extend([5.0, 90.0, 190.0].iter().map(|&x| [x, 5.0, x, 50.0]));
+    assert_eq!(t.rows_text(&rules), "שם\tכמות\nתפוח\t12");
+    // A left-to-right table with one row of right-to-left words reads left to right throughout.
+    let mut v = Vec::new();
+    word(&mut v, "Name", 10.0, 10.0, 6.0);
+    word(&mut v, "Qty", 100.0, 10.0, 6.0);
+    word(&mut v, "םש", 10.0, 34.0, 6.0);
+    word(&mut v, "תומכ", 100.0, 34.0, 6.0);
+    word(&mut v, "Pear", 10.0, 58.0, 6.0);
+    word(&mut v, "7", 100.0, 58.0, 6.0);
+    let t = layout(v);
+    let mut rules: Vec<[f32; 4]> = [5.0, 30.0, 54.0, 76.0].iter().map(|&y| [5.0, y, 190.0, y]).collect();
+    rules.extend([5.0, 90.0, 190.0].iter().map(|&x| [x, 5.0, x, 76.0]));
+    assert_eq!(t.rows_text(&rules), "Name\tQty\nשם\tכמות\nPear\t7");
+}
+
+/// A ruled table runs the way its cells were drawn (UPS-21): an Arabic document's left-to-right
+/// table, drawn first cell first from the left as Word draws a table that is not right to left,
+/// reads left to right although most of its cells are Arabic; the same cells drawn from the right
+/// read right to left. Without the drawing order, the cells' script decides, as before.
+#[test]
+fn a_ruled_table_runs_the_way_its_cells_were_drawn() {
+    let grid = || {
+        let mut rules: Vec<[f32; 4]> = [5.0, 30.0, 54.0].iter().map(|&y| [5.0, y, 190.0, y]).collect();
+        rules.extend([5.0, 90.0, 190.0].iter().map(|&x| [x, 5.0, x, 54.0]));
+        rules
+    };
+    // "القسم" | "المالية" over "الرقم" | "12": Arabic drawn visually, each row's left cell first.
+    let mut v = Vec::new();
+    word(&mut v, "مسقلا", 10.0, 10.0, 6.0);
+    word(&mut v, "ةيلاملا", 100.0, 10.0, 6.0);
+    word(&mut v, "مقرلا", 10.0, 34.0, 6.0);
+    word(&mut v, "12", 100.0, 34.0, 6.0);
+    let t = layout(v);
+    assert_eq!(t.drawn.len(), t.glyphs.len());
+    assert_eq!(t.rows_text(&grid()), "القسم\tالمالية\nالرقم\t12");
+    // Without the drawing order: most cells are Arabic, so right to left.
+    let unknown = PageText { drawn: Vec::new(), ..t.clone() };
+    assert_eq!(unknown.rows_text(&grid()), "المالية\tالقسم\n12\tالرقم");
+    // The same cells drawn from the right: right to left.
+    let mut v = Vec::new();
+    word(&mut v, "ةيلاملا", 100.0, 10.0, 6.0);
+    word(&mut v, "مسقلا", 10.0, 10.0, 6.0);
+    word(&mut v, "12", 100.0, 34.0, 6.0);
+    word(&mut v, "مقرلا", 10.0, 34.0, 6.0);
+    assert_eq!(layout(v).rows_text(&grid()), "المالية\tالقسم\n12\tالرقم");
+}
+
+/// A ruled table reads cell by cell: a cell's lines join into one, and its cells sit side by side
+/// with a tab, while text outside the grid reads as rows around it.
+#[test]
+fn ruled_table_cells_read_whole_between_the_text_around_them() {
+    let mut v = Vec::new();
+    word(&mut v, "Intro", 10.0, 10.0, 6.0);
+    word(&mut v, "Name", 12.0, 32.0, 6.0);
+    // Two lines in one cell.
+    word(&mut v, "Long", 102.0, 32.0, 6.0);
+    word(&mut v, "text", 102.0, 46.0, 6.0);
+    word(&mut v, "Apple", 12.0, 62.0, 6.0);
+    word(&mut v, "12", 102.0, 62.0, 6.0);
+    word(&mut v, "End", 10.0, 90.0, 6.0);
+    let t = layout(v);
+    // The grid: rows at y 30, 58 and 76; columns at x 10, 100 and 190 (zero-thickness strokes).
+    let mut rules: Vec<[f32; 4]> = [30.0, 58.0, 76.0].iter().map(|&y| [10.0, y, 190.0, y]).collect();
+    rules.extend([10.0, 100.0, 190.0].iter().map(|&x| [x, 30.0, x, 76.0]));
+    assert_eq!(t.rows_text(&rules), "Intro\nName\tLong text\nApple\t12\nEnd");
+    // Without rules it is the column text.
+    assert_eq!(t.rows_text(&[]), t.column_text(&(0..t.glyphs.len()).collect::<Vec<_>>()));
+    // A frame around everything is not a table: one cell alone in its row is not a table's.
+    let frame = [[0.0, 0.0, 200.0, 0.0], [0.0, 120.0, 200.0, 120.0], [0.0, 0.0, 0.0, 120.0], [200.0, 0.0, 200.0, 120.0]];
+    assert_eq!(t.rows_text(&frame), t.rows_text(&[]));
+}
+
 /// Vertical lines (CJK vertical writing) come out one per row, in reading order.
 #[test]
 fn vertical_lines_keep_reading_order() {
@@ -3330,6 +3416,7 @@ fn vertical_lines_keep_reading_order() {
         glyphs: vec![cell("日", 40.0, 10.0), cell("本", 40.0, 20.0), cell("語", 20.0, 10.0), cell("文", 20.0, 20.0)],
         line_of: vec![0, 0, 1, 1],
         space_before: vec![false; 4],
+        drawn: Vec::new(),
         truncated: false,
     };
     let all = t.glyphs_in([0.0, 0.0, 60.0, 40.0]);
@@ -4131,6 +4218,7 @@ fn the_glyph_at_a_point_is_the_first_whose_box_holds_it() {
         glyphs: vec![em_box("a", 0.0, 0.0, 10.0, 10.0), em_box("b", 8.0, 0.0, 20.0, 10.0)],
         line_of: vec![0, 0],
         space_before: vec![false, false],
+        drawn: Vec::new(),
         truncated: false,
     };
     assert_eq!(text.glyph_at(5.0, 5.0), Some(0));
@@ -4311,4 +4399,18 @@ fn an_unattached_alphabetic_mark_reads_with_the_glyphs_at_its_place() {
     }
     let text = layout(v).plain_text();
     assert_eq!(text, "שלום\u{345}ab");
+}
+
+/// Arabic-Indic digits (bidi class AN) in a left-to-right line keep the order they are written in
+/// (UAX #9: W7 turns only European digits after left-to-right text into left-to-right ones; Arabic
+/// numbers and the separators between them read as right-to-left), so "١، ٢، ٣", drawn as
+/// "٣ ،٢ ،١", reads back as written (UPS-20).
+#[test]
+fn arabic_indic_digits_with_arabic_commas_in_a_left_to_right_line_read_as_written() {
+    // Drawn left to right: "and" then the run as a bidi renderer lays it out.
+    let drawn = [("and", 10.0), ("٣", 40.0), ("،٢", 52.0), ("،١", 70.0)];
+    assert_eq!(lines(&drawn.map(|(s, x)| (s, x, 10.0))), "and ١، ٢، ٣");
+    // European digits after left-to-right text stay left to right.
+    let european = [("and", 10.0), ("1,", 40.0), ("2,", 58.0), ("3", 76.0)];
+    assert_eq!(lines(&european.map(|(s, x)| (s, x, 10.0))), "and 1, 2, 3");
 }

@@ -36,8 +36,7 @@ pub(crate) fn info(args: &[String]) -> Result<(), CliError> {
     // app shows in Document Properties, and for a dynamic XFA form the laid-out pages and fields.
     // Inspection runs none of the document's scripts: an XFA form's initialize and calculate
     // scripts, which the app runs on opening, are left alone, as with JavaScript turned off.
-    let mut session = pdfcraft_engine::Session::new();
-    session.set_javascript(false);
+    let mut session = session_for(false);
     let opened = session.open("info.pdf", None, bytes.clone(), password).ok().and_then(|id| session.get(id));
     // Dynamic XFA forms: say what laying the template out gives (what the app shows).
     let xfa_layout = opened.filter(|_| info.xfa == Some(pdfcraft_render::Xfa::Dynamic)).and_then(|d| {
@@ -104,6 +103,7 @@ pub(crate) fn text(args: &[String]) -> Result<(), CliError> {
             options.next();
         }
     }
+    let rows = args.iter().any(|a| a == "--rows");
     let password = flag(args, "--password");
     let mut bytes = read(path)?;
     // The renderer takes only the user password of R2–R4 files; `Session::open` takes either.
@@ -111,7 +111,9 @@ pub(crate) fn text(args: &[String]) -> Result<(), CliError> {
     let render_password = pdfcraft_engine::render_password_for(bytes.clone(), password);
     // Printing the text is copying it, so ask what `text_extract` asks (#1645): without the
     // permissions password, a document that doesn't allow copying gives no text.
-    let mut session = pdfcraft_engine::Session::new();
+    let mut session = session_for(wants_javascript(args));
+    // --rows: each page's ruled lines, so its tables read cell by cell.
+    let mut rules: Vec<Vec<[f32; 4]>> = Vec::new();
     if let Some(doc) = session.open(path, None, bytes.clone(), password).ok().and_then(|id| session.get(id)) {
         // The engine's hint is about editing in the app; on the command line the way in is
         // `--password`.
@@ -119,6 +121,9 @@ pub(crate) fn text(args: &[String]) -> Result<(), CliError> {
             .map_err(|_| "text: the document's permissions don't allow copying its text; pass the owner password with --password to extract it")?;
         if doc.xfa.is_some() {
             bytes = doc.display.clone();
+        }
+        if rows {
+            rules = (0..doc.info.pages.len()).map(|p| doc.page_rules_in_view(p)).collect();
         }
     }
     let mut r = PageRenderer::new(bytes.clone(), RenderConfig { password: render_password.as_deref().map(Arc::from), ..Default::default() });
@@ -146,7 +151,10 @@ pub(crate) fn text(args: &[String]) -> Result<(), CliError> {
         if n > 0 {
             stdout_line(format_args!("\u{c}"))?;
         }
-        stdout_line(format_args!("{}", out.text.map(|t| t.plain_text()).unwrap_or_default()))?;
+        // --rows: one line per visual row, side-by-side pieces tab-separated, as a column selection
+        // copies them, and a ruled table cell by cell; otherwise reading order.
+        let text = out.text.map(|t| if rows { t.rows_text(rules.get(*p).map_or(&[][..], Vec::as_slice)) } else { t.plain_text() });
+        stdout_line(format_args!("{}", text.unwrap_or_default()))?;
     }
     if failed.is_empty() {
         Ok(())
@@ -182,7 +190,22 @@ fn page_list(s: &str) -> Result<Vec<usize>, String> {
 }
 
 /// The options `edit` understands, for its "unknown option" message.
-const EDIT_OPTIONS: &str = "--out, --password, --full, --rotate, --delete, --move, --insert-blank, --title, --author";
+const EDIT_OPTIONS: &str = "--out, --password, --full, --javascript, --rotate, --delete, --move, --insert-blank, --title, --author";
+
+/// A session as the command line opens documents with: the document's own JavaScript (open
+/// actions, document scripts, form calculations) does not run unless `--javascript` asks for it.
+/// The app keeps Acrobat's default (on); a program that converts, renders or reads files it was
+/// handed should not run their scripts, and `info` never did.
+pub(crate) fn session_for(javascript: bool) -> pdfcraft_engine::Session {
+    let mut session = pdfcraft_engine::Session::new();
+    session.set_javascript(javascript);
+    session
+}
+
+/// Whether the command line asks for the document's JavaScript to run (`--javascript`).
+pub(crate) fn wants_javascript(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--javascript")
+}
 
 /// Apply page and metadata edits through the engine and save (incrementally unless `--full`).
 ///
@@ -190,11 +213,12 @@ const EDIT_OPTIONS: &str = "--out, --password, --full, --rotate, --delete, --mov
 /// (a typo like `--rotat`) is an error, not something to skip — skipping it would write an
 /// unchanged copy and exit 0, which looks like a successful edit (#133).
 pub(crate) fn edit(args: &[String]) -> Result<(), CliError> {
-    use pdfcraft_engine::{Edit, Session};
+    use pdfcraft_engine::Edit;
     let mut path: Option<&str> = None;
     let mut out: Option<&str> = None;
     let mut password: Option<&str> = None;
     let mut full = false;
+    let mut javascript = false;
     let mut edits = Vec::new();
     let mut i = 0;
     while let Some(arg) = args.get(i).map(String::as_str) {
@@ -202,6 +226,11 @@ pub(crate) fn edit(args: &[String]) -> Result<(), CliError> {
         match arg {
             "--full" => {
                 full = true;
+                i += 1;
+                continue;
+            }
+            "--javascript" => {
+                javascript = true;
                 i += 1;
                 continue;
             }
@@ -261,7 +290,7 @@ pub(crate) fn edit(args: &[String]) -> Result<(), CliError> {
     }
     let path = path.ok_or("edit: missing file")?;
     let out = out.ok_or("edit: missing --out")?;
-    let mut session = Session::new();
+    let mut session = session_for(javascript);
     let id = session.open(path, Some(path.to_string()), read(path)?, password).map_err(|e| e.to_string())?;
     for e in edits {
         // A destination past the end must fail like `page_move` / `page_insert_blank` do, not
@@ -312,7 +341,7 @@ pub(crate) fn combine(args: &[String]) -> Result<(), CliError> {
         return Err("combine: give at least two input files".into());
     }
     let sources = inputs.iter().map(|p| Ok((file_stem(p), read(p)?))).collect::<Result<Vec<_>, String>>()?;
-    let bytes = pdfcraft_engine::Session::new().combine(&sources).map_err(|e| e.to_string())?;
+    let bytes = session_for(false).combine(&sources).map_err(|e| e.to_string())?;
     write_pdf(Path::new(out), &bytes)
 }
 
@@ -321,7 +350,7 @@ pub(crate) fn extract(args: &[String]) -> Result<(), CliError> {
     let path = *positional(args, EXTRACT_OPTIONS).first().ok_or("extract: missing file")?;
     let out = flag(args, "--out").ok_or("extract: missing --out")?;
     let pages = page_list(flag(args, "--pages").ok_or("extract: missing --pages")?)?;
-    let mut session = pdfcraft_engine::Session::new();
+    let mut session = session_for(wants_javascript(args));
     let id = session.open(path, None, read(path)?, flag(args, "--password")).map_err(|e| e.to_string())?;
     let bytes = session.extract(id, &pages).map_err(|e| e.to_string())?;
     write_pdf(Path::new(out), &bytes)
@@ -346,7 +375,7 @@ pub(crate) fn split(args: &[String]) -> Result<(), CliError> {
         _ => return Err("split: give either --every N or --before PAGES".into()),
     };
     let dir = PathBuf::from(flag(args, "--out-dir").unwrap_or("."));
-    let mut session = pdfcraft_engine::Session::new();
+    let mut session = session_for(wants_javascript(args));
     let id = session.open(path, None, read(path)?, flag(args, "--password")).map_err(|e| e.to_string())?;
     let stem = file_stem(path);
     let parts = session.split(id, &by).map_err(|e| e.to_string())?;
@@ -399,14 +428,14 @@ pub(crate) fn render(args: &[String]) -> Result<(), CliError> {
     let render_password = pdfcraft_engine::render_password_for(bytes.clone(), password);
     // A page image is an image taken out of the document, as a snapshot or Export is in the app:
     // like `text`, it needs the document to allow copying (or the permissions password).
-    let mut session = pdfcraft_engine::Session::new();
+    let mut session = session_for(wants_javascript(args));
     if let Some(doc) = session.open(path, None, bytes.clone(), password).ok().and_then(|id| session.get(id)) {
         doc.check_copying().map_err(
             |_| "render: the document's permissions don't allow copying its pages as images; pass the owner password with --password to render it",
         )?;
     }
     let display = if inspect(bytes.clone(), render_password.as_deref()).is_ok_and(|info| info.xfa == Some(pdfcraft_render::Xfa::Dynamic)) {
-        let mut session = pdfcraft_engine::Session::new();
+        let mut session = session_for(wants_javascript(args));
         let id = session.open(path, None, bytes, password).map_err(|e| e.to_string())?;
         session.get(id).ok_or("render: the document could not be opened")?.display.clone()
     } else {

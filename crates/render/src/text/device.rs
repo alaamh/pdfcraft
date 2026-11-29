@@ -732,6 +732,8 @@ pub(crate) fn extract_page_filtered(pdf: &Pdf, page: usize, settings: &Interpret
             text.glyphs.push(g);
             text.line_of.push(line.saturating_add(offset));
             text.space_before.push(space);
+            // `i` is the glyph's place in the order the page drew it.
+            text.drawn.push(u32::try_from(i).unwrap_or(u32::MAX));
         }
     };
     let placed = |ids: &[usize]| ids.iter().filter_map(|&i| place.get(i).copied()).min().unwrap_or(usize::MAX);
