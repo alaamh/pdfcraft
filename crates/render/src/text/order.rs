@@ -762,18 +762,30 @@ pub(super) fn collide(glyphs: &[&TextGlyph], height: &dyn Fn(usize) -> f32, h: f
     dense
 }
 
-/// Simplified bidi class of a glyph or word gap (UAX #9: strong L/R, numbers, neutrals).
+/// Simplified bidi class of a glyph or word gap (UAX #9: strong L/R, European numbers, Arabic
+/// numbers, neutrals).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bidi {
     L,
     R,
     Num,
+    /// Arabic-Indic digits (class AN): left to right within a number, but a number of right-to-left
+    /// text, which W7 never turns left-to-right (UPS-20).
+    Arab,
     N,
+}
+
+/// Arabic-Indic and Extended Arabic-Indic digits (the extended ones are EN in UAX #9, but are
+/// written in right-to-left text as AN is, and read the same here).
+fn is_arabic_digit(c: char) -> bool {
+    matches!(c, '\u{660}'..='\u{669}' | '\u{6F0}'..='\u{6F9}')
 }
 
 fn bidi_class(text: &str) -> Bidi {
     if text.chars().any(|c| is_rtl(c) && !c.is_numeric()) {
         Bidi::R
+    } else if text.chars().any(is_arabic_digit) && !text.chars().any(|c| c.is_numeric() && !is_arabic_digit(c)) {
+        Bidi::Arab
     } else if text.chars().any(char::is_numeric) {
         Bidi::Num
     } else if is_nonspacing_mark(text) {
@@ -852,11 +864,12 @@ pub(super) fn reverse_rtl(glyphs: &[&TextGlyph], anchor: &[usize], idx: &mut [us
     let para = if is_rtl_line(glyphs, idx.iter().copied()) { Bidi::R } else { Bidi::L };
     resolve_marks(glyphs, anchor, &mut items);
     let n = items.len();
-    // W4: a single separator between two digits belongs to the number.
+    // W4: a single separator between two digits of one kind belongs to the number.
     for k in 1..n.saturating_sub(1) {
-        let sep = matches!(text(k), "." | "," | ":" | "/" | "+" | "-" | "\u{066B}" | "\u{066C}");
-        if sep && items[k - 1].1 == Bidi::Num && items[k + 1].1 == Bidi::Num {
-            items[k].1 = Bidi::Num;
+        let sep = matches!(text(k), "." | "," | ":" | "/" | "+" | "-" | "\u{066B}" | "\u{066C}" | "\u{060C}");
+        let kind = items[k - 1].1;
+        if sep && matches!(kind, Bidi::Num | Bidi::Arab) && items[k + 1].1 == kind {
+            items[k].1 = kind;
         }
     }
     // W5: terminators (percent, currency) next to a number belong to it.
@@ -872,7 +885,8 @@ pub(super) fn reverse_rtl(glyphs: &[&TextGlyph], anchor: &[usize], idx: &mut [us
             items[k].1 = Bidi::Num;
         }
     }
-    // W7: a number after left-to-right text (or at the start of a left-to-right paragraph) is left-to-right.
+    // W7: a European number after left-to-right text (or at the start of a left-to-right paragraph) is
+    // left-to-right; an Arabic number stays as it is.
     let mut strong = para;
     for it in &mut items {
         match it.1 {
@@ -907,7 +921,7 @@ pub(super) fn reverse_rtl(glyphs: &[&TextGlyph], anchor: &[usize], idx: &mut [us
         .iter()
         .map(|it| match it.1 {
             Bidi::R => 1,
-            Bidi::Num => 2,
+            Bidi::Num | Bidi::Arab => 2,
             _ if rtl_para => 2,
             _ => 0,
         })

@@ -92,7 +92,8 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
         })
     };
 
-    let shown = show_strip_row(ui, place, entries.len(), make_strip, show_strip);
+    // No Open in a view-only viewer (`crate::VIEW_ONLY_HIDES`).
+    let shown = show_strip_row(ui, place, app.session.view_only(), entries.len(), make_strip, show_strip);
     let Ok(output) = shown else { return };
     let group_rects = paint_group_overlays(app, ui, &output.tab_rects);
     let response = output.response.response.clone();
@@ -143,7 +144,8 @@ fn build_strip_entries(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place) -> (V
             key: StripTab::View(view.pane.key),
             label: name,
             modified: doc.dirty,
-            closable: !view.pinned,
+            // A view-only viewer keeps the documents it was handed: no tab has a close button (`crate::VIEW_ONLY_HIDES`).
+            closable: !view.pinned && !app.session.view_only(),
             tooltip,
             icon: view.pinned.then(|| IconId::new("pin")),
         });
@@ -174,11 +176,12 @@ fn build_strip_entries(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place) -> (V
 fn show_strip_row<'a>(
     ui: &mut egui::Ui,
     place: Place,
+    view_only: bool,
     item_count: usize,
     mut make_strip: impl FnMut() -> TabStrip<'a, StripTab>,
     mut show_strip: impl FnMut(&mut egui::Ui, TabStrip<'a, StripTab>) -> TabStripOutput<StripTab>,
 ) -> Result<TabStripOutput<StripTab>, egui::Response> {
-    if place != Place::Main {
+    if place != Place::Main || view_only {
         return Ok(show_strip(ui, make_strip()));
     }
     let mut shown = None;

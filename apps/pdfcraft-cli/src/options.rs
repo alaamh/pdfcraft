@@ -78,8 +78,12 @@ pub(crate) const INFO_OPTIONS: &[OptionSpec] = &[OptionSpec { name: "--password"
 
 pub(crate) const AUDIT_OPTIONS: &[OptionSpec] = &[OptionSpec { name: "--password", takes_value: true }];
 
-pub(crate) const TEXT_OPTIONS: &[OptionSpec] =
-    &[OptionSpec { name: "--page", takes_value: true }, OptionSpec { name: "--password", takes_value: true }];
+pub(crate) const TEXT_OPTIONS: &[OptionSpec] = &[
+    OptionSpec { name: "--page", takes_value: true },
+    OptionSpec { name: "--rows", takes_value: false },
+    OptionSpec { name: "--password", takes_value: true },
+    OptionSpec { name: "--javascript", takes_value: false },
+];
 
 pub(crate) const COMBINE_OPTIONS: &[OptionSpec] = &[OptionSpec { name: "--out", takes_value: true }];
 
@@ -87,6 +91,7 @@ pub(crate) const EXTRACT_OPTIONS: &[OptionSpec] = &[
     OptionSpec { name: "--out", takes_value: true },
     OptionSpec { name: "--pages", takes_value: true },
     OptionSpec { name: "--password", takes_value: true },
+    OptionSpec { name: "--javascript", takes_value: false },
 ];
 
 pub(crate) const SPLIT_OPTIONS: &[OptionSpec] = &[
@@ -94,6 +99,7 @@ pub(crate) const SPLIT_OPTIONS: &[OptionSpec] = &[
     OptionSpec { name: "--before", takes_value: true },
     OptionSpec { name: "--out-dir", takes_value: true },
     OptionSpec { name: "--password", takes_value: true },
+    OptionSpec { name: "--javascript", takes_value: false },
 ];
 
 pub(crate) const RENDER_OPTIONS: &[OptionSpec] = &[
@@ -101,6 +107,7 @@ pub(crate) const RENDER_OPTIONS: &[OptionSpec] = &[
     OptionSpec { name: "--dpi", takes_value: true },
     OptionSpec { name: "--out", takes_value: true },
     OptionSpec { name: "--password", takes_value: true },
+    OptionSpec { name: "--javascript", takes_value: false },
 ];
 
 pub(crate) const CHECK_ONE_OPTIONS: &[OptionSpec] =

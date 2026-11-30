@@ -7,6 +7,10 @@
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod api;
+#[cfg(any(target_arch = "wasm32", test))]
+mod frame;
+#[cfg(any(target_arch = "wasm32", test))]
+mod startup;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
@@ -45,8 +49,15 @@ fn main() {
                     let mut app = PdfCraftApp::with_host(Arc::new(app_host), AppServices::system(&cc.egui_ctx, intake));
                     app.apply_settings(&settings.get());
                     app.attach_settings(settings);
-                    // `?file=<url>` opens a PDF from a URL (same-origin or CORS-enabled).
-                    if let Some(url) = query_param("file") {
+                    // `?javascript=off`: a viewer of files it did not make runs none of their
+                    // scripts, whatever the saved preference says (set after the settings).
+                    if !startup::javascript_allowed(query_param("javascript").as_deref()) {
+                        app.session.set_javascript(false);
+                    }
+                    // `?file=<url>` opens a PDF from a URL (same-origin or CORS-enabled), unless
+                    // `?remote-file=off` says the host hands files over itself.
+                    let file_param = query_param("file");
+                    if let Some(url) = startup::remote_file(file_param.as_deref(), query_param("remote-file").as_deref()).map(str::to_owned) {
                         let opens = opens.clone();
                         let ctx = cc.egui_ctx.clone();
                         wasm_bindgen_futures::spawn_local(async move {
@@ -79,6 +90,7 @@ fn main() {
                         }
                         bridge.listen(opens.clone());
                         app.host_dirty = Some(bridge.dirty_fn());
+                        app.host_opened = Some(bridge.opened_fn());
                         bridge.post_ready();
                     } else if query_param("host").as_deref() == Some("parent") {
                         eframe::web_sys::console::warn_1(
@@ -158,6 +170,9 @@ fn app_canvas() -> Option<web_sys::HtmlCanvasElement> {
 /// and the two transports are `craft-web-host`'s (storytold/craft-libs), the same contract as the
 /// other Craft apps' bridges, with the `pdfcraft:` prefix. This module is PdfCraft's part of it.
 ///
+/// - `?host=frame&origin=<origin>` is the bridge for a page on another origin (`crate::frame`):
+///   only that parent, at that origin, is heard and answered, so a page showing untrusted files
+///   can serve PdfCraft from an origin of its own, away from its cookies.
 /// - `?host=parent` is the `postMessage` bridge for a same-origin page that embeds PdfCraft in an
 ///   iframe (such as the Nextcloud app). With a parent on another origin there is no bridge: the
 ///   app runs as if unframed and saves download (#2167). `data-host="page"` on the app's canvas
@@ -169,6 +184,9 @@ fn app_canvas() -> Option<web_sys::HtmlCanvasElement> {
 ///   `?file=` URL; a file over [`host::MAX_OPEN_BYTES`] is refused before it is copied.
 /// - `pdfcraft:save` (to the host): `{ name, saveAs, bytes }` when the user saves, posted by the
 ///   browser file service. The host stores the file (and reports its own errors).
+/// - `pdfcraft:opened` (to the host): `{ name }` once a file it sent is the document shown;
+///   `pdfcraft:failed` `{ error, open: true }` when it did not open (not a PDF, too large, it
+///   needs a password), and what was shown before stays.
 /// - `pdfcraft:dirty` whenever unsaved work appears or goes away, `pdfcraft:failed` when the app
 ///   couldn't start.
 #[cfg(target_arch = "wasm32")]
@@ -191,6 +209,8 @@ mod host {
     #[derive(Clone)]
     pub struct Bridge {
         host: Rc<Host>,
+        /// Where page-mode messages go (and, framed by another origin, are carried from).
+        canvas: web_sys::HtmlCanvasElement,
     }
 
     impl Bridge {
@@ -199,7 +219,18 @@ mod host {
         /// another origin (messages only go to this origin, so the browser would drop every save
         /// without an error while the document showed as saved, #2167).
         pub fn connect(canvas: &web_sys::HtmlCanvasElement) -> Option<Self> {
-            Some(Self { host: Rc::new(Host::connect(APP, canvas)?) })
+            // A parent on another origin, named in the URL: page mode, carried to it (`frame`).
+            crate::frame::connect(APP, canvas);
+            Some(Self { host: Rc::new(Host::connect(APP, canvas)?), canvas: canvas.clone() })
+        }
+
+        /// Tells the host whether each file it sent opened (`pdfcraft:opened` or `pdfcraft:failed`).
+        pub fn opened_fn(&self) -> pdfcraft_ui_egui::HostOpenedFn {
+            let (mode, canvas) = (self.host.mode(), self.canvas.clone());
+            Box::new(move |name: &str, result: Result<(), &str>| match result {
+                Ok(()) => crate::frame::post(APP, mode, &canvas, "opened", &[("name", name.into())]),
+                Err(e) => crate::frame::post(APP, mode, &canvas, "failed", &[("error", e.into()), ("open", true.into())]),
+            })
         }
 
         pub fn post_ready(&self) {
@@ -212,10 +243,15 @@ mod host {
         }
 
         /// Hear `pdfcraft:open` and hand the file to the app's intake, like a `?file=` download.
+        /// A file refused before it reached the app is reported as not opened.
         pub fn listen(&self, opens: IntakeSender) {
+            let (mode, canvas) = (self.host.mode(), self.canvas.clone());
             self.host.listen(move |message| {
-                if let Message::Open { name, data } = message {
-                    queue_open(&name, &data, &opens);
+                if let Message::Open { name, data } = message
+                    && let Err(e) = queue_open(&name, &data, &opens)
+                {
+                    eframe::web_sys::console::warn_1(&format!("PdfCraft: {e}").into());
+                    crate::frame::post(APP, mode, &canvas, "failed", &[("error", e.into()), ("open", true.into())]);
                 }
             });
         }
@@ -236,20 +272,17 @@ mod host {
     /// The `pdfcraft:open` payload, `{ name, bytes }` where `bytes` holds a PDF: hand it to the
     /// intake, which wakes the app. The crate has cleaned the name (and cut it to 255
     /// characters); a blank one comes as `document` and becomes `document.pdf`.
-    fn queue_open(name: &str, data: &FileData, opens: &IntakeSender) {
+    fn queue_open(name: &str, data: &FileData, opens: &IntakeSender) -> Result<(), String> {
         let name = if name == "document" { DEFAULT_NAME } else { name }.to_string();
         let FileData::Bytes(view) = data else {
-            eframe::web_sys::console::warn_1(&format!("PdfCraft: host file {name} came as a File; PdfCraft reads bytes only; not opened").into());
-            return;
+            return Err(format!("host file {name} came as a File; PdfCraft reads bytes only; not opened"));
         };
         // A file from the host is untrusted input: refuse an oversized one before copying it into the app's memory.
         if data.size() > MAX_OPEN_BYTES as f64 {
-            eframe::web_sys::console::warn_1(
-                &format!("PdfCraft: host file is {} bytes, over the {} MiB host open limit; not opened", data.size(), MAX_OPEN_BYTES >> 20).into(),
-            );
-            return;
+            return Err(format!("host file is {} bytes, over the {} MiB host open limit; not opened", data.size(), MAX_OPEN_BYTES >> 20));
         }
         opens.open_bytes(name, Arc::from(view.to_vec()));
+        Ok(())
     }
 }
 
