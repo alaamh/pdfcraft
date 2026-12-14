@@ -110,6 +110,8 @@ pub(crate) const TEXT_OPTIONS: &[OptionSpec] = &[
 
 pub(crate) const COMBINE_OPTIONS: &[OptionSpec] = &[OptionSpec { name: "--out", takes_value: true }];
 
+pub(crate) const IMAGES_OPTIONS: &[OptionSpec] = &[OptionSpec { name: "--out", takes_value: true }, OptionSpec { name: "--page", takes_value: true }];
+
 pub(crate) const EXTRACT_OPTIONS: &[OptionSpec] = &[
     OptionSpec { name: "--out", takes_value: true },
     OptionSpec { name: "--pages", takes_value: true },

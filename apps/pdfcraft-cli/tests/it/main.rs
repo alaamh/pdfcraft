@@ -9,6 +9,7 @@ mod cpu_override;
 mod edit;
 mod extract;
 mod help;
+mod images;
 mod info_repairs;
 mod info_standards;
 mod javascript;
