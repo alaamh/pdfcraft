@@ -1,6 +1,6 @@
 use super::options::{
-    COMBINE_OPTIONS, EXTRACT_OPTIONS, INFO_OPTIONS, RENDER_OPTIONS, SPLIT_OPTIONS, TEXT_OPTIONS, can_be_path_value, needs_value, positional,
-    validate_options, value_of_flag,
+    COMBINE_OPTIONS, EXTRACT_OPTIONS, IMAGES_OPTIONS, INFO_OPTIONS, RENDER_OPTIONS, SPLIT_OPTIONS, TEXT_OPTIONS, can_be_path_value, needs_value,
+    positional, validate_options, value_of_flag,
 };
 use super::{Arc, CliError, ImageFormat, PageRenderer, Path, PathBuf, RenderConfig, RenderRequest, RequestKind, Write, inspect, stdout_line};
 
@@ -342,6 +342,37 @@ pub(crate) fn combine(args: &[String]) -> Result<(), CliError> {
     }
     let sources = inputs.iter().map(|p| Ok((file_stem(p), read(p)?))).collect::<Result<Vec<_>, String>>()?;
     let bytes = session_for(false).combine(&sources).map_err(|e| e.to_string())?;
+    write_pdf(Path::new(out), &bytes)
+}
+
+/// An A4 sheet in points, as Print names it (`pdfcraft-print` settings).
+const A4: (f64, f64) = (595.28, 841.89);
+
+/// `images A B … --out OUT [--page image|a4]`: one PDF of the pictures, a page each, in the order
+/// given, as `doc_create` with `from: images` makes it (the same creator, so the formats it reads
+/// are the same). Each page is the picture's own size at its resolution, or with `--page a4` the
+/// picture scaled to fit an A4 sheet and centred, the sheet turned to match a landscape picture.
+/// A picture the creator cannot read fails the command, naming the file, and nothing is written.
+pub(crate) fn images(args: &[String]) -> Result<(), CliError> {
+    validate_options("images", args, IMAGES_OPTIONS)?;
+    let out = value_of_flag("images", args, IMAGES_OPTIONS, "--out")?.ok_or("images: missing --out")?;
+    let page = match value_of_flag("images", args, IMAGES_OPTIONS, "--page")? {
+        None | Some("image") => pdfcraft_engine::ImagePage::Image,
+        Some(p) if p.eq_ignore_ascii_case("a4") => pdfcraft_engine::ImagePage::fixed(A4, true),
+        Some(other) => return Err(format!("bad --page: expected image or a4, got {other:?}").into()),
+    };
+    let inputs = positional(args, IMAGES_OPTIONS);
+    if inputs.is_empty() {
+        return Err("images: give at least one picture".into());
+    }
+    let pictures = inputs
+        .iter()
+        .map(|p| {
+            let name = Path::new(p).file_name().map_or_else(|| (*p).to_string(), |n| n.to_string_lossy().into_owned());
+            Ok((name, Arc::unwrap_or_clone(read(p)?)))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let bytes = session_for(false).create_from_images_with(&pictures, pdfcraft_engine::ImageResolution::Embedded, page).map_err(|e| e.to_string())?;
     write_pdf(Path::new(out), &bytes)
 }
 
